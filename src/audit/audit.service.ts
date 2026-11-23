@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
-import { and, count, desc, eq, ilike, or } from 'drizzle-orm';
+import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { and, count, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { auditEvents } from '../database/schema.js';
 
@@ -12,8 +12,28 @@ export type CreateAuditEventInput = {
 };
 
 @Injectable()
-export class AuditService {
+export class AuditService implements OnModuleInit, OnModuleDestroy {
+  private cleanupTimer?: NodeJS.Timeout;
   constructor(private readonly database: DatabaseService) {}
+
+  onModuleInit() {
+    void this.cleanupExpired().catch((error: unknown) => console.error('Audit retention cleanup failed', error));
+    this.cleanupTimer = setInterval(() => {
+      void this.cleanupExpired().catch((error: unknown) => console.error('Audit retention cleanup failed', error));
+    }, 60 * 60 * 1000);
+    this.cleanupTimer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.cleanupTimer) clearInterval(this.cleanupTimer);
+  }
+
+  private cleanupExpired() {
+    return this.database.db.execute(sql`DELETE FROM audit_events
+      WHERE created_at < now() - make_interval(days => COALESCE(
+        (SELECT audit_retention_days FROM workspace_settings WHERE owner_id = audit_events.actor_id), 15
+      ))`);
+  }
 
   async create(actorId: string, input: CreateAuditEventInput) {
     const actorName = this.requiredText(input.actorName, 'actorName', 120);
@@ -38,6 +58,7 @@ export class AuditService {
   }
 
   async list(actorId: string, options: { search?: string; eventType?: string; limit?: number; offset?: number }) {
+    await this.cleanupExpired();
     const limit = Math.min(100, Math.max(1, Number.isInteger(options.limit) ? options.limit! : 25));
     const offset = Math.max(0, Number.isInteger(options.offset) ? options.offset! : 0);
     if (offset > 100_000) throw new BadRequestException('offset is outside the supported range');

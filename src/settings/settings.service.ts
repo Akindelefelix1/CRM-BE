@@ -15,7 +15,7 @@ export class SettingsService {
       .where(eq(workspaceSettings.ownerId, ownerId)).limit(1);
     const privacy = await this.listPrivacyRequests(ownerId);
     return {
-      workspace: saved ?? { ownerId, organizationName: 'Cephas People', timezone: 'Africa/Lagos', senderName: 'Cephas People' },
+      workspace: saved ?? { ownerId, organizationName: 'Cephas People', timezone: 'Africa/Lagos', senderName: 'Cephas People', auditRetentionDays: 15 },
       integrations: {
         email: {
           provider: 'Zoho Campaigns',
@@ -48,6 +48,19 @@ export class SettingsService {
   }
 
   async update(ownerId: string, input: Record<string, unknown>) {
+    if (Object.hasOwn(input, 'auditRetentionDays')) {
+      const days = input.auditRetentionDays;
+      if (!Number.isInteger(days) || (days as number) < 10 || (days as number) > 30) {
+        throw new BadRequestException('auditRetentionDays must be a whole number from 10 to 30');
+      }
+      const [current] = await this.database.db.select().from(workspaceSettings).where(eq(workspaceSettings.ownerId, ownerId)).limit(1);
+      const now = new Date();
+      const [saved] = await this.database.db.insert(workspaceSettings).values({
+        ownerId, organizationName: current?.organizationName ?? 'Cephas People', timezone: current?.timezone ?? 'Africa/Lagos',
+        senderName: current?.senderName ?? 'Cephas People', auditRetentionDays: days as number, createdAt: now, updatedAt: now,
+      }).onConflictDoUpdate({ target: workspaceSettings.ownerId, set: { auditRetentionDays: days as number, updatedAt: now } }).returning();
+      return saved;
+    }
     const organizationName = this.validateName(input.organizationName, 'organizationName', 120);
     const senderName = this.validateName(input.senderName, 'senderName', 80);
     if (typeof input.timezone !== 'string' || !TIMEZONES.has(input.timezone)) {

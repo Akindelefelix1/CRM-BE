@@ -71,6 +71,13 @@
       "when": 1794915738674,
       "tag": "0009_workspace_settings_and_privacy_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795438800000,
+      "tag": "0010_audit_retention",
+      "breakpoints": true
     }
   ]
 }

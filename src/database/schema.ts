@@ -174,6 +174,7 @@ export const workspaceSettings = pgTable('workspace_settings', {
   organizationName: text('organization_name').notNull().default('Cephas People'),
   timezone: text('timezone').notNull().default('Africa/Lagos'),
   senderName: text('sender_name').notNull().default('Cephas People'),
+  auditRetentionDays: integer('audit_retention_days').notNull().default(15),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
