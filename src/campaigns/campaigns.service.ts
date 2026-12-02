@@ -30,6 +30,10 @@ type CampaignStatus =
   | 'Failed'
   | 'Cancelled';
 
+const SMS_SENDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ]{1,9}[A-Za-z0-9]$/;
+
+const isValidSmsSenderId = (value: string) => SMS_SENDER_ID_PATTERN.test(value.trim());
+
 @Injectable()
 export class CampaignsService {
   constructor(
@@ -496,11 +500,11 @@ export class CampaignsService {
       );
     }
 
-    const senderId = campaign.subject || process.env.TERMII_SENDER_ID?.trim() || '';
-    if (!/^[A-Za-z0-9]{3,11}$/.test(senderId)) {
-      await this.markCampaignFailed(id, 'Enter an approved 3 to 11 character sender ID.');
+    const senderId = (campaign.subject || process.env.TERMII_SENDER_ID || '').trim();
+    if (!isValidSmsSenderId(senderId)) {
+      await this.markCampaignFailed(id, 'Enter an approved 3 to 11 character sender ID. Spaces are allowed.');
       throw new BadRequestException(
-        'Enter an approved 3 to 11 character sender ID before sending.',
+        'Enter an approved 3 to 11 character sender ID before sending. Spaces are allowed.',
       );
     }
     let message = '';
@@ -1037,8 +1041,8 @@ export class CampaignsService {
       throw new BadRequestException(
         'Select at least one audience before scheduling',
       );
-    if (channel === 'SMS' && !/^[A-Za-z0-9]{3,11}$/.test(subject))
-      throw new BadRequestException('SMS sender ID must be 3 to 11 letters or numbers.');
+    if (channel === 'SMS' && !isValidSmsSenderId(subject))
+      throw new BadRequestException('SMS sender ID must be 3 to 11 characters using letters, numbers, or spaces.');
     const message = channel === 'SMS'
       ? blocks.filter((block) => block.type === 'text').map((block) => block.content).join('\n')
       : '';
