@@ -37,18 +37,35 @@ export class ZohoCampaignsService {
         .join(',');
       const listName =
         `Cephas ${campaign.id.slice(0, 8)} ${campaign.name}`.slice(0, 100);
-      const created = await this.call(
-        'addlistandcontacts',
-        {
-          resfmt: 'json',
-          listname: listName,
-          signupform: 'private',
-          mode: 'newlist',
-          listdescription: `Cephas CRM audience for campaign ${campaign.name}`,
-          emailids: firstBatch,
-        },
-        'ZohoCampaigns.contact.CREATE',
-      );
+      const listParams = {
+        resfmt: 'json',
+        listname: listName,
+        signupform: 'private',
+        mode: 'newlist',
+        listdescription: `Cephas CRM audience for campaign ${campaign.name}`,
+        emailids: firstBatch,
+      };
+      let created: Record<string, unknown>;
+      try {
+        created = await this.call(
+          'addlistandcontacts',
+          listParams,
+          'ZohoCampaigns.contact.CREATE',
+        );
+      } catch (error) {
+        // A previous request may have created the Zoho list before its key was
+        // saved locally. Retry only Zoho's duplicate-name rejection, using a
+        // unique name so the CRM can recover and persist the new list key.
+        const message = error instanceof Error ? error.message : '';
+        if (!/duplicate.{0,40}list|list.{0,40}duplicate/i.test(message))
+          throw error;
+        listParams.listname = `${listName.slice(0, 78)} ${Date.now().toString(36)}`;
+        created = await this.call(
+          'addlistandcontacts',
+          listParams,
+          'ZohoCampaigns.contact.CREATE',
+        );
+      }
       listKey = this.value(created, 'listkey');
       if (!listKey)
         throw new BadGatewayException(
