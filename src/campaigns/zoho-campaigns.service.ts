@@ -286,11 +286,13 @@ export class ZohoCampaignsService {
       const status = xmlValue('status');
       const message = xmlValue('message');
       const campaignKey = xmlValue('campaignKey') || xmlValue('campaignkey');
+      const listKey = xmlValue('listkey') || xmlValue('listKey');
       payload = {
         ...(code ? { code } : {}),
         ...(status ? { status } : {}),
         ...(message ? { message } : {}),
         ...(campaignKey ? { campaignKey } : {}),
+        ...(listKey ? { listkey: listKey } : {}),
       };
     }
     const nested =
