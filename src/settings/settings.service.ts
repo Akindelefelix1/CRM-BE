@@ -40,7 +40,7 @@ export class SettingsService {
         emailConsentRequiredForSend: true,
         smsConsentRequiredForSend: true,
         whatsappConsentRequiredForSend: true,
-        importedContactsDefaultConsent: 'Pending',
+        importedContactsDefaultConsent: 'Subscribed',
         twoFactorManagedBy: 'Neon Auth',
       },
       privacyRequests: privacy,

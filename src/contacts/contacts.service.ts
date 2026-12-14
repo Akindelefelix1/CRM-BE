@@ -155,6 +155,10 @@ export class ContactsService {
       }
     }
     for (const key of ['emailConsent', 'smsConsent', 'whatsappConsent'] as const) {
+      if (!partial && !(key in values)) {
+        values[key] = 'Subscribed';
+        continue;
+      }
       if (!(key in values)) continue;
       if (!['Subscribed', 'Unsubscribed', 'Pending'].includes(String(values[key]))) {
         throw new BadRequestException(`${key} must be Subscribed, Unsubscribed, or Pending`);
