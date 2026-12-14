@@ -13,6 +13,7 @@ import { NeonAuthGuard } from './auth/neon-auth.guard.js';
 import { AnalyticsModule } from './analytics/analytics.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { SettingsModule } from './settings/settings.module.js';
+import { TeamModule } from './team/team.module.js';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { SettingsModule } from './settings/settings.module.js';
     AnalyticsModule,
     AuditModule,
     SettingsModule,
+    TeamModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: NeonAuthGuard }],

@@ -31,11 +31,11 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
   private cleanupExpired() {
     return this.database.db.execute(sql`DELETE FROM audit_events
       WHERE created_at < now() - make_interval(days => COALESCE(
-        (SELECT audit_retention_days FROM workspace_settings WHERE owner_id = audit_events.actor_id), 15
+        (SELECT audit_retention_days FROM workspace_settings WHERE owner_id = audit_events.owner_id), 15
       ))`);
   }
 
-  async create(actorId: string, input: CreateAuditEventInput) {
+  async create(actorId: string, ownerId: string, input: CreateAuditEventInput) {
     const actorName = this.requiredText(input.actorName, 'actorName', 120);
     const action = this.requiredText(input.action, 'action', 160);
     const eventType = this.requiredText(input.eventType, 'eventType', 100);
@@ -52,18 +52,18 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('actorEmail must be a valid email address');
     }
     const [event] = await this.database.db.insert(auditEvents).values({
-      actorId, actorName, actorEmail, action, details, eventType,
+      ownerId, actorId, actorName, actorEmail, action, details, eventType,
     }).returning();
     return event;
   }
 
-  async list(actorId: string, options: { search?: string; eventType?: string; limit?: number; offset?: number }) {
+  async list(ownerId: string, options: { search?: string; eventType?: string; limit?: number; offset?: number }) {
     await this.cleanupExpired();
     const limit = Math.min(100, Math.max(1, Number.isInteger(options.limit) ? options.limit! : 25));
     const offset = Math.max(0, Number.isInteger(options.offset) ? options.offset! : 0);
     if (offset > 100_000) throw new BadRequestException('offset is outside the supported range');
     const search = options.search?.trim().slice(0, 200);
-    const filters = [eq(auditEvents.actorId, actorId)];
+    const filters = [eq(auditEvents.ownerId, ownerId)];
     const eventType = options.eventType?.trim();
     if (eventType && eventType !== 'All activity') filters.push(eq(auditEvents.eventType, eventType.slice(0, 100)));
     if (search) {
@@ -80,7 +80,7 @@ export class AuditService implements OnModuleInit, OnModuleDestroy {
     const [rows, [{ value: total }], types] = await Promise.all([
       this.database.db.select().from(auditEvents).where(where).orderBy(desc(auditEvents.createdAt), desc(auditEvents.id)).limit(limit).offset(offset),
       this.database.db.select({ value: count() }).from(auditEvents).where(where),
-      this.database.db.selectDistinct({ eventType: auditEvents.eventType }).from(auditEvents).where(eq(auditEvents.actorId, actorId)).orderBy(auditEvents.eventType),
+      this.database.db.selectDistinct({ eventType: auditEvents.eventType }).from(auditEvents).where(eq(auditEvents.ownerId, ownerId)).orderBy(auditEvents.eventType),
     ]);
     return { items: rows, total, eventTypes: types.map((row) => row.eventType), limit, offset };
   }

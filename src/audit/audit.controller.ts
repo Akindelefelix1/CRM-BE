@@ -1,8 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
-import type { Request } from 'express';
+import type { AuthenticatedRequest } from '../auth/request.js';
 import { AuditService, type CreateAuditEventInput } from './audit.service.js';
-
-type AuthenticatedRequest = Request & { authUserId?: string };
 
 @Controller('audit-events')
 export class AuditController {
@@ -15,7 +13,8 @@ export class AuditController {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new BadRequestException('A valid audit event object is required');
     }
-    return this.audit.create(actorId, body as CreateAuditEventInput);
+    if (!request.workspaceOwnerId) throw new UnauthorizedException('A valid workspace membership is required');
+    return this.audit.create(actorId, request.workspaceOwnerId, body as CreateAuditEventInput);
   }
 
   @Get()
@@ -28,7 +27,8 @@ export class AuditController {
   ) {
     const actorId = request.authUserId;
     if (!actorId) throw new UnauthorizedException('A valid sign-in is required');
-    return this.audit.list(actorId, {
+    if (!request.workspaceOwnerId) throw new UnauthorizedException('A valid workspace membership is required');
+    return this.audit.list(request.workspaceOwnerId, {
       search,
       eventType,
       limit: this.parseInteger(limit, 'limit', 25, 100),

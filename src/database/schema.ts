@@ -170,6 +170,7 @@ export const auditEvents = pgTable(
   'audit_events',
   {
     id: uuid('id').defaultRandom().primaryKey(),
+    ownerId: text('owner_id').notNull(),
     actorId: text('actor_id').notNull(),
     actorName: text('actor_name').notNull(),
     actorEmail: text('actor_email'),
@@ -179,6 +180,7 @@ export const auditEvents = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    index('audit_events_owner_created_idx').on(table.ownerId, table.createdAt),
     index('audit_events_actor_created_idx').on(table.actorId, table.createdAt),
     index('audit_events_actor_type_idx').on(table.actorId, table.eventType),
   ],
@@ -193,6 +195,58 @@ export const workspaceSettings = pgTable('workspace_settings', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const workspaces = pgTable('workspaces', {
+  id: text('id').primaryKey(),
+  ownerId: text('owner_id').notNull().unique(),
+  name: text('name').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workspaceMembers = pgTable(
+  'workspace_members',
+  {
+    userId: text('user_id').notNull(),
+    workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    name: text('name').notNull().default(''),
+    role: text('role').notNull().default('member'),
+    permissions: text('permissions').notNull().default('[]'),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.workspaceId] }),
+    index('workspace_members_workspace_idx').on(table.workspaceId),
+  ],
+);
+
+export const workspacePreferences = pgTable('workspace_preferences', {
+  userId: text('user_id').primaryKey(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workspaceInvitations = pgTable(
+  'workspace_invitations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+    invitedEmail: text('invited_email').notNull(),
+    role: text('role').notNull(),
+    permissions: text('permissions').notNull().default('[]'),
+    tokenHash: text('token_hash').notNull().unique(),
+    inviterUserId: text('inviter_user_id').notNull(),
+    status: text('status').notNull().default('Pending'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('workspace_invitations_workspace_idx').on(table.workspaceId, table.status),
+  ],
+);
 
 export const privacyRequests = pgTable(
   'privacy_requests',

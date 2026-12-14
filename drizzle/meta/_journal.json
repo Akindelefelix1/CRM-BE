@@ -99,6 +99,20 @@
       "when": 1797249526002,
       "tag": "0013_remove_legacy_owner_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797250115005,
+      "tag": "0014_workspaces_and_team_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797250470243,
+      "tag": "0015_audit_workspace_scope",
+      "breakpoints": true
     }
   ]
 }

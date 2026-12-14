@@ -10,6 +10,38 @@ type ContactRecord = typeof contacts.$inferSelect;
 
 @Injectable()
 export class MailService {
+  async sendWorkspaceInvitation(to: string, workspaceName: string, inviteUrl: string) {
+    const now = new Date();
+    const recipient = {
+      id: `workspace-invite-${crypto.randomUUID()}`,
+      ownerId: 'workspace-invitation',
+      firstName: to.split('@')[0] || 'Teammate',
+      lastName: '',
+      email: to,
+      alternateEmails: [],
+      phone: null,
+      organization: workspaceName,
+      category: 'Uncategorized',
+      location: null,
+      interests: [],
+      tags: [],
+      emailConsent: 'Subscribed' as const,
+      smsConsent: 'Pending' as const,
+      whatsappConsent: 'Pending' as const,
+      createdAt: now,
+      updatedAt: now,
+    } satisfies ContactRecord;
+    const safeWorkspace = this.escapeHtml(workspaceName);
+    const safeLink = this.escapeHtml(inviteUrl);
+    await this.send(
+      recipient,
+      `Invitation to join ${workspaceName} on Cephas CRM`,
+      `You have been invited to join ${workspaceName} on Cephas CRM. Open this link to sign in or create an account and accept the invitation: ${inviteUrl}`,
+      `<p>You have been invited to join <b>${safeWorkspace}</b> on Cephas CRM.</p><p><a href="${safeLink}">Accept invitation</a></p><p>This invitation expires in 7 days.</p>`,
+      `workspace-invite-${crypto.randomUUID()}`,
+    );
+  }
+
   async sendCampaignTestEmail(
     toValue: unknown,
     subjectValue: unknown,

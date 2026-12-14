@@ -1,8 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Patch, Post, Req, UnauthorizedException } from '@nestjs/common';
-import type { Request } from 'express';
+import { BadRequestException, Body, Controller, Get, Patch, Post, Req } from '@nestjs/common';
+import type { AuthenticatedRequest } from '../auth/request.js';
+import { ownerIdFromRequest } from '../auth/request.js';
 import { SettingsService } from './settings.service.js';
-
-type AuthenticatedRequest = Request & { authUserId?: string };
 
 @Controller('settings')
 export class SettingsController {
@@ -10,17 +9,17 @@ export class SettingsController {
 
   @Get()
   get(@Req() request: AuthenticatedRequest) {
-    return this.settings.get(this.ownerId(request));
+    return this.settings.get(ownerIdFromRequest(request));
   }
 
   @Patch()
   update(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
-    return this.settings.update(this.ownerId(request), this.record(body));
+    return this.settings.update(ownerIdFromRequest(request), this.record(body));
   }
 
   @Post('privacy-requests')
   createPrivacyRequest(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
-    return this.settings.createPrivacyRequest(this.ownerId(request), this.record(body));
+    return this.settings.createPrivacyRequest(ownerIdFromRequest(request), this.record(body));
   }
 
   private record(value: unknown): Record<string, unknown> {
@@ -28,10 +27,5 @@ export class SettingsController {
       throw new BadRequestException('A valid settings object is required');
     }
     return value as Record<string, unknown>;
-  }
-
-  private ownerId(request: AuthenticatedRequest) {
-    if (!request.authUserId) throw new UnauthorizedException('A valid sign-in is required');
-    return request.authUserId;
   }
 }

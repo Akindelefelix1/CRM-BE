@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { desc, eq } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
-import { privacyRequests, workspaceSettings } from '../database/schema.js';
+import { privacyRequests, workspaceSettings, workspaces } from '../database/schema.js';
 
 const TIMEZONES = new Set(['Africa/Lagos', 'UTC', 'Europe/London', 'America/New_York']);
 const REQUEST_TYPES = new Set(['Access', 'Correction', 'Deletion']);
@@ -73,6 +73,8 @@ export class SettingsService {
       target: workspaceSettings.ownerId,
       set: { organizationName, timezone: input.timezone, senderName, updatedAt: now },
     }).returning();
+    await this.database.db.update(workspaces).set({ name: organizationName, updatedAt: now })
+      .where(eq(workspaces.ownerId, ownerId));
     return saved;
   }
 
