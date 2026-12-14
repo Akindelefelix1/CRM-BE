@@ -282,7 +282,7 @@ export class CampaignsService {
         campaign.includedAudiences,
         campaign.excludedAudiences,
         campaign.excludedContacts,
-        campaign.ownerId, 'WhatsApp',
+        campaign.ownerId, 'WhatsApp', campaign.includedContactIds,
       );
       if (!recipients.length)
         throw new BadRequestException(
@@ -762,6 +762,8 @@ export class CampaignsService {
       campaign.excludedAudiences,
       campaign.excludedContacts,
       campaign.ownerId,
+      'Email',
+      campaign.includedContactIds,
     );
     if (!recipients.length)
       throw new BadRequestException(
@@ -827,6 +829,8 @@ export class CampaignsService {
         campaign.excludedAudiences,
         campaign.excludedContacts,
         campaign.ownerId,
+        'Email',
+        campaign.includedContactIds,
       );
       if (!recipients.length)
         throw new BadRequestException(
@@ -900,10 +904,11 @@ export class CampaignsService {
     excludedEmails: string[],
     ownerId: string,
     channel: 'Email' | 'SMS' | 'WhatsApp' = 'Email',
+    includedContactIds: string[] = [],
   ) {
-    if (!includedNames.length)
+    if (!includedNames.length && !includedContactIds.length)
       throw new BadRequestException(
-        'Select at least one audience before sending',
+        'Select at least one audience or contact before sending',
       );
     const allAudiences = await this.database.db.select().from(audiences).where(eq(audiences.ownerId, ownerId));
     const byName = new Map(
@@ -932,6 +937,17 @@ export class CampaignsService {
         excluded.add(contact.email.toLocaleLowerCase());
     }
     const recipients = new Map<string, typeof contacts.$inferSelect>();
+    if (includedContactIds.length) {
+      const directContacts = await this.database.db.select().from(contacts).where(
+        and(eq(contacts.ownerId, ownerId), inArray(contacts.id, includedContactIds)),
+      );
+      if (directContacts.length !== new Set(includedContactIds).size)
+        throw new BadRequestException('One or more selected contacts no longer exist in this workspace.');
+      for (const contact of directContacts) {
+        if ((channel === 'Email' ? contact.emailConsent : channel === 'SMS' ? contact.smsConsent : contact.whatsappConsent) === 'Subscribed' &&
+            !excluded.has(contact.email.toLocaleLowerCase())) recipients.set(contact.id, contact);
+      }
+    }
     for (const audience of selected as (typeof audiences.$inferSelect)[]) {
       for (const contact of await this.contactsForAudience(audience, ownerId, channel)) {
         if (
@@ -1047,6 +1063,7 @@ export class CampaignsService {
       input.includedAudiences,
       'includedAudiences',
     );
+    const includedContactIds = this.stringArray(input.includedContactIds, 'includedContactIds', 5000);
     const excludedAudiences = this.stringArray(
       input.excludedAudiences,
       'excludedAudiences',
@@ -1069,9 +1086,9 @@ export class CampaignsService {
       (!Number.isFinite(scheduledAt.getTime()) || scheduledAt <= new Date())
     )
       throw new BadRequestException('Scheduled time must be in the future');
-    if (scheduledAt && !includedAudiences.length)
+    if (scheduledAt && !includedAudiences.length && !includedContactIds.length)
       throw new BadRequestException(
-        'Select at least one audience before scheduling',
+        'Select at least one audience or contact before scheduling',
       );
     if (channel === 'SMS' && !isValidSmsSenderId(subject))
       throw new BadRequestException('SMS sender ID must be 3 to 11 characters using letters, numbers, or spaces.');
@@ -1118,6 +1135,7 @@ export class CampaignsService {
       whatsappMergeInfo,
       blocks: JSON.stringify(blocks),
       includedAudiences,
+      includedContactIds,
       excludedAudiences,
       excludedContacts,
       attachmentNames: this.stringArray(input.attachments, 'attachments', 50),

@@ -85,6 +85,7 @@ export const campaigns = pgTable(
     subject: text('subject').notNull(),
     blocks: text('blocks').notNull().default('[]'),
     includedAudiences: text('included_audiences').array().notNull().default([]),
+    includedContactIds: text('included_contact_ids').array().notNull().default([]),
     excludedAudiences: text('excluded_audiences').array().notNull().default([]),
     excludedContacts: text('excluded_contacts').array().notNull().default([]),
     attachmentNames: text('attachment_names').array().notNull().default([]),

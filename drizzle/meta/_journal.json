@@ -113,6 +113,13 @@
       "when": 1797250470243,
       "tag": "0015_audit_workspace_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797251805689,
+      "tag": "0016_slow_champions",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "campaigns" ADD COLUMN "included_contact_ids" text[] DEFAULT '{}' NOT NULL;

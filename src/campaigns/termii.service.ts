@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   BadGatewayException,
   Injectable,
   ServiceUnavailableException,
@@ -19,6 +20,24 @@ type TermiiSender = {
 
 @Injectable()
 export class TermiiService {
+  async sendSingle(phone: string, message: string) {
+    const senderId = process.env.TERMII_SENDER_ID?.trim() || '';
+    if (!/^[A-Za-z0-9][A-Za-z0-9 ]{1,9}[A-Za-z0-9]$/.test(senderId))
+      throw new ServiceUnavailableException('SMS is not configured with an approved 3 to 11 character sender ID.');
+    if (!message.trim() || message.length > 1600)
+      throw new BadRequestException('SMS message must contain 1 to 1,600 characters.');
+    const normalizedPhone = this.normalizePhone(phone);
+    if (!normalizedPhone)
+      throw new BadRequestException('Contact phone number is invalid. Update it to a valid number before sending.');
+    const result = await this.sendBulk([normalizedPhone], message.trim(), senderId);
+    return {
+      sent: 1,
+      recipient: normalizedPhone,
+      messageId: String(result.message_id),
+      status: 'accepted',
+    };
+  }
+
   async testConnection() {
     const apiKey = process.env.TERMII_API_KEY?.trim();
     if (!apiKey)
