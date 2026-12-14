@@ -13,6 +13,18 @@ export class ZohoCampaignsService {
   private cachedToken = '';
   private tokenExpiresAt = 0;
 
+  private campaignNameForZoho(campaign: CampaignRecord) {
+    const safeName = campaign.name
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9 ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Campaign';
+    // Keep the CRM name untouched, but make Zoho's campaign name provider-safe
+    // and unique even when users choose punctuation or reuse names elsewhere.
+    return `Cephas ${campaign.id.replace(/-/g, '').slice(0, 8)} ${safeName}`.slice(0, 100);
+  }
+
   async createMailingList(
     campaign: CampaignRecord,
     recipients: ContactRecord[],
@@ -130,7 +142,7 @@ export class ZohoCampaignsService {
       'createCampaign',
       {
         resfmt: 'json',
-        campaignname: campaign.name,
+        campaignname: this.campaignNameForZoho(campaign),
         from_email: fromEmail,
         from_name: process.env.ZOHO_CAMPAIGNS_FROM_NAME?.trim() || 'Cephas CRM',
         subject: campaign.subject,

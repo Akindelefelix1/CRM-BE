@@ -23,7 +23,7 @@ export class TermiiService {
   async sendSingle(phone: string, message: string) {
     const senderId = process.env.TERMII_SENDER_ID?.trim() || '';
     if (!/^[A-Za-z0-9][A-Za-z0-9 ]{1,9}[A-Za-z0-9]$/.test(senderId))
-      throw new ServiceUnavailableException('SMS is not configured with an approved 3 to 11 character sender ID.');
+      throw new ServiceUnavailableException('SMS is not configured with a 3 to 11 character sender ID.');
     if (!message.trim() || message.length > 1600)
       throw new BadRequestException('SMS message must contain 1 to 1,600 characters.');
     const normalizedPhone = this.normalizePhone(phone);

@@ -19,12 +19,15 @@ export class ContactsController {
     const contact = await this.contacts.get(id, ownerIdFromRequest(request));
     return this.mail.sendContactEmail(contact, body);
   }
-  @Post(':id/sms') async sendSms(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  @Post(':id/sms') async sendSms(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: unknown) {
     const contact = await this.contacts.get(id, ownerIdFromRequest(request));
     if (contact.smsConsent !== 'Subscribed') throw new BadRequestException('SMS consent is not subscribed. Update the contact\'s SMS consent before sending.');
     if (!contact.phone) throw new BadRequestException('Add a phone number to this contact before sending SMS.');
-    if (typeof body.message !== 'string') throw new BadRequestException('SMS message is required.');
-    return this.termii.sendSingle(contact.phone, body.message);
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      throw new BadRequestException('SMS message is required.');
+    const message = (body as Record<string, unknown>).message;
+    if (typeof message !== 'string') throw new BadRequestException('SMS message is required.');
+    return this.termii.sendSingle(contact.phone, message);
   }
   @Patch(':id') update(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: Record<string, unknown>) { return this.contacts.update(id, body, ownerIdFromRequest(request)); }
   @Delete(':id') remove(@Req() request: AuthenticatedRequest, @Param('id') id: string) { return this.contacts.remove(id, ownerIdFromRequest(request)); }
