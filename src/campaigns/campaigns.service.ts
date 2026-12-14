@@ -108,8 +108,8 @@ export class CampaignsService {
 
   async update(id: string, input: Record<string, unknown>, ownerId: string) {
     const current = await this.get(id, ownerId);
-    if (current.status !== 'Draft')
-      throw new ConflictException('Only draft email campaigns can be edited');
+    if (!['Draft', 'Failed'].includes(current.status))
+      throw new ConflictException('Only draft or failed campaigns can be edited');
     const values = this.validate(input);
     if (values.name.toLocaleLowerCase() !== current.name.toLocaleLowerCase()) {
       const names = await this.database.db
@@ -125,17 +125,37 @@ export class CampaignsService {
         throw new ConflictException('A campaign with this name already exists');
       }
     }
-    const [row] = await this.database.db
-      .update(campaigns)
-      .set({
-        ...values,
-        status: 'Draft',
-        zohoCampaignKey: null,
-        lastError: null,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId)))
-      .returning();
+    const row = await this.database.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(campaigns)
+        .set({
+          ...values,
+          status: 'Draft',
+          sentAt: null,
+          recipientCount: 0,
+          deliveredCount: 0,
+          failedCount: 0,
+          deliveredContactIds: [],
+          failedContactIds: [],
+          zohoListKey: null,
+          zohoCampaignKey: null,
+          lastError: null,
+          updatedAt: new Date(),
+        })
+        .where(and(
+          eq(campaigns.id, id),
+          eq(campaigns.ownerId, ownerId),
+          inArray(campaigns.status, ['Draft', 'Failed']),
+        ))
+        .returning();
+      if (!updated) return null;
+      await tx.delete(campaignDeliveries).where(eq(campaignDeliveries.campaignId, id));
+      return updated;
+    });
+    if (!row) {
+      const latest = await this.get(id, ownerId);
+      throw new ConflictException(`Only draft or failed campaigns can be edited (current status: ${latest.status})`);
+    }
     return row;
   }
 

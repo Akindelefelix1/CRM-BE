@@ -35,8 +35,11 @@ export class ZohoCampaignsService {
         .slice(0, 10)
         .map((contact) => contact.email)
         .join(',');
-      const listName =
-        `Cephas ${campaign.id.slice(0, 8)} ${campaign.name}`.slice(0, 100);
+      const listName = `Cephas ${campaign.id.slice(0, 8)} ${campaign.name}`
+        .replace(/[^A-Za-z0-9 ]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 100);
       const listParams = {
         resfmt: 'json',
         listname: listName,
@@ -86,15 +89,17 @@ export class ZohoCampaignsService {
       await Promise.all(
         batch.map((contact) =>
           this.call(
-            'json/listsubscribe',
+            'xml/listsubscribe',
             {
-              resfmt: 'json',
+              resfmt: 'XML',
               listkey: listKey,
-              contactinfo: JSON.stringify({
-                'First Name': contact.firstName,
-                'Last Name': contact.lastName,
-                'Contact Email': contact.email,
-              }),
+              contactinfo: [
+                '<xml>',
+                `<fl val="First Name">${this.xmlText(contact.firstName)}</fl>`,
+                `<fl val="Last Name">${this.xmlText(contact.lastName ?? '')}</fl>`,
+                `<fl val="Contact Email">${this.xmlText(contact.email)}</fl>`,
+                '</xml>',
+              ].join(''),
               source: 'Cephas CRM',
               ...(topicId ? { topic_id: topicId } : {}),
             },
@@ -287,18 +292,21 @@ export class ZohoCampaignsService {
       const message = xmlValue('message');
       const campaignKey = xmlValue('campaignKey') || xmlValue('campaignkey');
       const listKey = xmlValue('listkey') || xmlValue('listKey');
+      const uri = xmlValue('uri');
       payload = {
         ...(code ? { code } : {}),
         ...(status ? { status } : {}),
         ...(message ? { message } : {}),
         ...(campaignKey ? { campaignKey } : {}),
         ...(listKey ? { listkey: listKey } : {}),
+        ...(uri ? { uri } : {}),
       };
     }
-    const nested =
-      payload.response && typeof payload.response === 'object'
-        ? (payload.response as Record<string, unknown>)
-        : payload;
+    const responseEnvelope = Object.entries(payload)
+      .find(([key]) => key.toLowerCase() === 'response')?.[1];
+    const nested = responseEnvelope && typeof responseEnvelope === 'object'
+      ? responseEnvelope as Record<string, unknown>
+      : payload;
     if (/createCampaign/i.test(path)) {
       const preview = raw
         .replace(/\s+/g, ' ')
@@ -315,21 +323,24 @@ export class ZohoCampaignsService {
         },
       });
     }
-    const codeValue = nested.code;
+    const field = (name: string) => Object.entries(nested)
+      .find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
+    const codeValue = field('code');
     const code =
       typeof codeValue === 'string' || typeof codeValue === 'number'
         ? String(codeValue)
         : '';
-    const status =
-      typeof nested.status === 'string' ? nested.status.toLowerCase() : '';
+    const statusValue = field('status');
+    const status = typeof statusValue === 'string' ? statusValue.toLowerCase() : '';
     if (
       !response.ok ||
       (code && !['0', '200'].includes(code)) ||
       status === 'failure' ||
       status === 'error'
     ) {
-      let message = typeof nested.message === 'string' && nested.message.trim()
-        ? nested.message.trim()
+      const messageValue = field('message');
+      let message = typeof messageValue === 'string' && messageValue.trim()
+        ? messageValue.trim()
         : code
           ? `Zoho Campaigns returned error code ${code} (HTTP ${response.status})`
           : response.status === 200 && /createCampaign/i.test(path)
@@ -338,7 +349,9 @@ export class ZohoCampaignsService {
       if (/invalid_scope/i.test(message)) {
         message = `The Zoho OAuth grant is missing ${requiredScope}. Re-authorize the Self Client with the required Campaigns scopes.`;
       }
-      throw new BadGatewayException(`Zoho Campaigns: ${message}`);
+      const uriValue = field('uri');
+      const uri = typeof uriValue === 'string' ? uriValue : path;
+      throw new BadGatewayException(`Zoho Campaigns ${uri} (code ${code || response.status}): ${message}`);
     }
     return nested;
   }
@@ -416,6 +429,27 @@ export class ZohoCampaignsService {
       return '';
     };
     return find(payload, new Set());
+  }
+
+  private xmlText(value: string) {
+    const xmlSafe = Array.from(value).filter((character) => {
+      const codePoint = character.codePointAt(0)!;
+      return (
+        codePoint === 0x09 ||
+        codePoint === 0x0a ||
+        codePoint === 0x0d ||
+        (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+        (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+        (codePoint >= 0x10000 && codePoint <= 0x10ffff)
+      );
+    }).join('');
+    return xmlSafe.replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&apos;',
+    })[character]!);
   }
 
   private campaignCreateDiagnostic(payload: Record<string, unknown>) {

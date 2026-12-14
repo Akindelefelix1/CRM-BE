@@ -14,7 +14,12 @@ export class AuditController {
       throw new BadRequestException('A valid audit event object is required');
     }
     if (!request.workspaceOwnerId) throw new UnauthorizedException('A valid workspace membership is required');
-    return this.audit.create(actorId, request.workspaceOwnerId, body as CreateAuditEventInput);
+    const event = body as CreateAuditEventInput;
+    return this.audit.create(actorId, request.workspaceOwnerId, {
+      ...event,
+      actorName: request.authName || request.authEmail || 'Workspace member',
+      actorEmail: request.authEmail || undefined,
+    });
   }
 
   @Get()

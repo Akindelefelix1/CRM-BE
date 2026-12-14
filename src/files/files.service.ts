@@ -3,6 +3,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, eq, desc } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { DatabaseService } from '../database/database.service.js';
 import { storedFiles } from '../database/schema.js';
 
@@ -12,7 +13,7 @@ export class FilesService {
 
   constructor(private readonly database: DatabaseService) {}
 
-  async upload(file: Express.Multer.File, ownerId: string) {
+  async upload(file: Express.Multer.File, ownerId: string, isPrivate = true) {
     const client = this.storage();
     const bucket = this.bucket();
     const id = randomUUID();
@@ -26,7 +27,7 @@ export class FilesService {
         originalName: file.originalname,
         mimeType: file.mimetype || 'application/octet-stream',
         sizeBytes: file.size,
-        isPrivate: true,
+        isPrivate,
       }).returning();
       return row;
     } catch (error) {
@@ -44,6 +45,20 @@ export class FilesService {
     if (!file) throw new NotFoundException('File not found');
     const command = new GetObjectCommand({ Bucket: this.bucket(), Key: file.objectKey });
     return { url: await getSignedUrl(this.storage(), command, { expiresIn: 300 }), expiresIn: 300 };
+  }
+
+  async publicImage(id: string) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+      throw new NotFoundException('Image not found');
+    }
+    const [file] = await this.database.db.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
+    if (!file || file.isPrivate || file.sizeBytes > 20 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.mimeType)) {
+      throw new NotFoundException('Image not found');
+    }
+    const result = await this.storage().send(new GetObjectCommand({ Bucket: this.bucket(), Key: file.objectKey }));
+    if (!result.Body) throw new NotFoundException('Image not found');
+    const body = Readable.fromWeb(result.Body.transformToWebStream() as import('node:stream/web').ReadableStream<Uint8Array>);
+    return { body, mimeType: file.mimeType };
   }
 
   async remove(id: string, ownerId: string) {
