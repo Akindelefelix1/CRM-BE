@@ -18,18 +18,20 @@ type AudienceRule = {
 export class AudiencesService {
   constructor(private readonly database: DatabaseService) {}
 
-  async list() {
+  async list(ownerId: string) {
     const audienceRows = await this.database.db
       .select()
       .from(audiences)
+      .where(eq(audiences.ownerId, ownerId))
       .orderBy(desc(audiences.createdAt));
     const counts = await this.database.db
       .select({ audienceId: audienceMembers.audienceId, memberCount: count() })
       .from(audienceMembers)
+      .where(inArray(audienceMembers.audienceId, audienceRows.map((row) => row.id)))
       .groupBy(audienceMembers.audienceId);
     const countById = new Map(counts.map((row) => [row.audienceId, Number(row.memberCount)]));
     const dynamicContacts = audienceRows.some((row) => row.type === 'dynamic')
-      ? await this.database.db.select().from(contacts)
+      ? await this.database.db.select().from(contacts).where(eq(contacts.ownerId, ownerId))
       : [];
 
     return audienceRows.map((audience) => ({
@@ -41,22 +43,22 @@ export class AudiencesService {
     }));
   }
 
-  async get(id: string) {
-    const audience = await this.requireAudience(id);
+  async get(id: string, ownerId: string) {
+    const audience = await this.requireAudience(id, ownerId);
     const rules = this.readRules(audience.rules);
     const members = audience.type === 'dynamic'
-      ? (await this.database.db.select().from(contacts))
+      ? (await this.database.db.select().from(contacts).where(eq(contacts.ownerId, ownerId)))
           .filter((contact) => this.matchesRules(contact, rules))
           .map((contact) => ({ contact, addedAt: null }))
       : await this.database.db
           .select({ contact: contacts, addedAt: audienceMembers.addedAt })
           .from(audienceMembers)
           .innerJoin(contacts, eq(contacts.id, audienceMembers.contactId))
-          .where(eq(audienceMembers.audienceId, id));
+          .where(and(eq(audienceMembers.audienceId, id), eq(contacts.ownerId, ownerId)));
     return { ...audience, rules, memberCount: members.length, members };
   }
 
-  async create(input: Record<string, unknown>) {
+  async create(input: Record<string, unknown>, ownerId: string) {
     const name = this.readName(input.name);
     const description = this.readDescription(input.description);
     const type = this.readType(input.type);
@@ -65,19 +67,20 @@ export class AudiencesService {
     if (type === 'dynamic' && contactIds.length) {
       throw new BadRequestException('Dynamic audiences use rules instead of saved member IDs');
     }
-    await this.assertUniqueName(name);
+    await this.assertUniqueName(name, ownerId);
 
     const [row] = await this.database.db.transaction(async (tx) => {
       if (contactIds.length) {
         const existing = await tx
           .select({ id: contacts.id })
           .from(contacts)
-          .where(inArray(contacts.id, contactIds));
+          .where(and(inArray(contacts.id, contactIds), eq(contacts.ownerId, ownerId)));
         if (existing.length !== contactIds.length) {
           throw new NotFoundException('One or more contacts were not found');
         }
       }
       const [created] = await tx.insert(audiences).values({
+        ownerId,
         name,
         description,
         type,
@@ -91,17 +94,17 @@ export class AudiencesService {
       return [created];
     });
     const memberCount = type === 'dynamic'
-      ? (await this.database.db.select().from(contacts)).filter((contact) => this.matchesRules(contact, rules)).length
+      ? (await this.database.db.select().from(contacts).where(eq(contacts.ownerId, ownerId))).filter((contact) => this.matchesRules(contact, rules)).length
       : contactIds.length;
     return { ...row, rules, memberCount };
   }
 
-  async update(id: string, input: Record<string, unknown>) {
-    const current = await this.requireAudience(id);
+  async update(id: string, input: Record<string, unknown>, ownerId: string) {
+    const current = await this.requireAudience(id, ownerId);
     const patch: Partial<typeof audiences.$inferInsert> = { updatedAt: new Date() };
     if ('name' in input) {
       patch.name = this.readName(input.name);
-      await this.assertUniqueName(patch.name, id);
+      await this.assertUniqueName(patch.name, ownerId, id);
     }
     if ('description' in input) patch.description = this.readDescription(input.description);
     if ('type' in input) patch.type = this.readType(input.type);
@@ -123,7 +126,7 @@ export class AudiencesService {
         const existing = await tx
           .select({ id: contacts.id })
           .from(contacts)
-          .where(inArray(contacts.id, contactIds));
+          .where(and(inArray(contacts.id, contactIds), eq(contacts.ownerId, ownerId)));
         if (existing.length !== contactIds.length) {
           throw new NotFoundException('One or more contacts were not found');
         }
@@ -131,23 +134,23 @@ export class AudiencesService {
           .values(contactIds.map((contactId) => ({ audienceId: id, contactId })))
           .onConflictDoNothing();
       }
-      return tx.update(audiences).set(patch).where(eq(audiences.id, id)).returning();
+      return tx.update(audiences).set(patch).where(and(eq(audiences.id, id), eq(audiences.ownerId, ownerId))).returning();
     });
     const rules = this.readRules(updated.rules);
     const memberCount = nextType === 'dynamic'
-      ? (await this.database.db.select().from(contacts)).filter((contact) => this.matchesRules(contact, rules)).length
+      ? (await this.database.db.select().from(contacts).where(eq(contacts.ownerId, ownerId))).filter((contact) => this.matchesRules(contact, rules)).length
       : Number((await this.database.db.select({ value: count() }).from(audienceMembers).where(eq(audienceMembers.audienceId, id)))[0]?.value ?? 0);
     return { ...updated, rules, memberCount };
   }
 
-  async remove(id: string) {
-    await this.requireAudience(id);
-    await this.database.db.delete(audiences).where(eq(audiences.id, id));
+  async remove(id: string, ownerId: string) {
+    await this.requireAudience(id, ownerId);
+    await this.database.db.delete(audiences).where(and(eq(audiences.id, id), eq(audiences.ownerId, ownerId)));
     return { deleted: true, id };
   }
 
-  async addMembers(audienceId: string, input: unknown) {
-    const audience = await this.requireAudience(audienceId);
+  async addMembers(audienceId: string, input: unknown, ownerId: string) {
+    const audience = await this.requireAudience(audienceId, ownerId);
     if (audience.type !== 'static') {
       throw new BadRequestException('Members can only be added to static audiences');
     }
@@ -157,7 +160,7 @@ export class AudiencesService {
     const existing = await this.database.db
       .select({ id: contacts.id })
       .from(contacts)
-      .where(inArray(contacts.id, contactIds));
+      .where(and(inArray(contacts.id, contactIds), eq(contacts.ownerId, ownerId)));
     if (existing.length !== contactIds.length) {
       throw new NotFoundException('One or more contacts were not found');
     }
@@ -168,8 +171,8 @@ export class AudiencesService {
     return { added: inserted.length };
   }
 
-  async removeMember(audienceId: string, contactId: string) {
-    const audience = await this.requireAudience(audienceId);
+  async removeMember(audienceId: string, contactId: string, ownerId: string) {
+    const audience = await this.requireAudience(audienceId, ownerId);
     if (audience.type !== 'static') {
       throw new BadRequestException('Members cannot be removed individually from a dynamic audience');
     }
@@ -180,14 +183,14 @@ export class AudiencesService {
     return { removed: true, contactId };
   }
 
-  private async requireAudience(id: string) {
-    const [row] = await this.database.db.select().from(audiences).where(eq(audiences.id, id)).limit(1);
+  private async requireAudience(id: string, ownerId: string) {
+    const [row] = await this.database.db.select().from(audiences).where(and(eq(audiences.id, id), eq(audiences.ownerId, ownerId))).limit(1);
     if (!row) throw new NotFoundException('Audience not found');
     return row;
   }
 
-  private async assertUniqueName(name: string, exceptId?: string) {
-    const rows = await this.database.db.select({ id: audiences.id, name: audiences.name }).from(audiences);
+  private async assertUniqueName(name: string, ownerId: string, exceptId?: string) {
+    const rows = await this.database.db.select({ id: audiences.id, name: audiences.name }).from(audiences).where(eq(audiences.ownerId, ownerId));
     if (rows.some((row) => row.id !== exceptId && row.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
       throw new ConflictException('An audience with this name already exists');
     }

@@ -1,7 +1,7 @@
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { eq, desc } from 'drizzle-orm';
+import { and, eq, desc } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '../database/database.service.js';
 import { storedFiles } from '../database/schema.js';
@@ -12,7 +12,7 @@ export class FilesService {
 
   constructor(private readonly database: DatabaseService) {}
 
-  async upload(file: Express.Multer.File) {
+  async upload(file: Express.Multer.File, ownerId: string) {
     const client = this.storage();
     const bucket = this.bucket();
     const id = randomUUID();
@@ -21,6 +21,7 @@ export class FilesService {
     await client.send(new PutObjectCommand({ Bucket: bucket, Key: objectKey, Body: file.buffer, ContentType: file.mimetype }));
     try {
       const [row] = await this.database.db.insert(storedFiles).values({
+        ownerId,
         objectKey,
         originalName: file.originalname,
         mimeType: file.mimetype || 'application/octet-stream',
@@ -34,22 +35,22 @@ export class FilesService {
     }
   }
 
-  list() {
-    return this.database.db.select().from(storedFiles).orderBy(desc(storedFiles.createdAt));
+  list(ownerId: string) {
+    return this.database.db.select().from(storedFiles).where(eq(storedFiles.ownerId, ownerId)).orderBy(desc(storedFiles.createdAt));
   }
 
-  async signedUrl(id: string) {
-    const [file] = await this.database.db.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
+  async signedUrl(id: string, ownerId: string) {
+    const [file] = await this.database.db.select().from(storedFiles).where(and(eq(storedFiles.id, id), eq(storedFiles.ownerId, ownerId))).limit(1);
     if (!file) throw new NotFoundException('File not found');
     const command = new GetObjectCommand({ Bucket: this.bucket(), Key: file.objectKey });
     return { url: await getSignedUrl(this.storage(), command, { expiresIn: 300 }), expiresIn: 300 };
   }
 
-  async remove(id: string) {
-    const [file] = await this.database.db.select().from(storedFiles).where(eq(storedFiles.id, id)).limit(1);
+  async remove(id: string, ownerId: string) {
+    const [file] = await this.database.db.select().from(storedFiles).where(and(eq(storedFiles.id, id), eq(storedFiles.ownerId, ownerId))).limit(1);
     if (!file) throw new NotFoundException('File not found');
     await this.storage().send(new DeleteObjectCommand({ Bucket: this.bucket(), Key: file.objectKey }));
-    await this.database.db.delete(storedFiles).where(eq(storedFiles.id, id));
+    await this.database.db.delete(storedFiles).where(and(eq(storedFiles.id, id), eq(storedFiles.ownerId, ownerId)));
     return { deleted: true, id };
   }
 

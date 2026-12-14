@@ -44,10 +44,11 @@ export class CampaignsService {
     private readonly zohoWhatsApp: ZohoWhatsAppService,
   ) {}
 
-  async list() {
+  async list(ownerId: string) {
     return this.database.db
       .select()
       .from(campaigns)
+      .where(eq(campaigns.ownerId, ownerId))
       .orderBy(desc(campaigns.createdAt));
   }
 
@@ -78,14 +79,14 @@ export class CampaignsService {
     return this.zoho.testConnection();
   }
 
-  async create(input: Record<string, unknown>) {
+  async create(input: Record<string, unknown>, ownerId: string) {
     const campaign = this.validate(input);
-    const existing = await this.database.db.select({ name: campaigns.name }).from(campaigns);
+    const existing = await this.database.db.select({ name: campaigns.name }).from(campaigns).where(eq(campaigns.ownerId, ownerId));
     if (existing.some((row) => row.name.toLocaleLowerCase() === campaign.name.toLocaleLowerCase()))
       throw new ConflictException('A campaign with this name already exists');
     const [row] = await this.database.db
       .insert(campaigns)
-      .values({ ...campaign, status: 'Draft' })
+      .values({ ...campaign, ownerId, status: 'Draft' })
       .returning();
     if (!row.scheduledAt) return row;
     try {
@@ -105,15 +106,15 @@ export class CampaignsService {
     }
   }
 
-  async update(id: string, input: Record<string, unknown>) {
-    const current = await this.get(id);
+  async update(id: string, input: Record<string, unknown>, ownerId: string) {
+    const current = await this.get(id, ownerId);
     if (current.status !== 'Draft')
       throw new ConflictException('Only draft email campaigns can be edited');
     const values = this.validate(input);
     if (values.name.toLocaleLowerCase() !== current.name.toLocaleLowerCase()) {
       const names = await this.database.db
         .select({ id: campaigns.id, name: campaigns.name })
-        .from(campaigns);
+        .from(campaigns).where(eq(campaigns.ownerId, ownerId));
       if (
         names.some(
           (row) =>
@@ -133,21 +134,21 @@ export class CampaignsService {
         lastError: null,
         updatedAt: new Date(),
       })
-      .where(eq(campaigns.id, id))
+      .where(and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId)))
       .returning();
     return row;
   }
 
-  async requestApproval(id: string) {
-    return this.updateStatus(id, ['Draft'], 'Pending approval');
+  async requestApproval(id: string, ownerId: string) {
+    return this.updateStatus(id, ['Draft'], 'Pending approval', ownerId);
   }
 
-  async approve(id: string) {
-    return this.updateStatus(id, ['Pending approval'], 'Approved');
+  async approve(id: string, ownerId: string) {
+    return this.updateStatus(id, ['Pending approval'], 'Approved', ownerId);
   }
 
-  async cancel(id: string) {
-    const current = await this.get(id);
+  async cancel(id: string, ownerId: string) {
+    const current = await this.get(id, ownerId);
     if (!['Scheduled', 'Paused'].includes(current.status))
       throw new ConflictException(
         `Campaign cannot be cancelled while it is ${current.status}`,
@@ -161,13 +162,13 @@ export class CampaignsService {
         zohoCampaignKey: null,
         updatedAt: new Date(),
       })
-      .where(eq(campaigns.id, id))
+      .where(and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId)))
       .returning();
     return row;
   }
 
-  async pause(id: string, paused: boolean) {
-    const current = await this.get(id);
+  async pause(id: string, paused: boolean, ownerId: string) {
+    const current = await this.get(id, ownerId);
     if (paused) {
       if (current.status !== 'Scheduled')
         throw new ConflictException(
@@ -178,7 +179,7 @@ export class CampaignsService {
       const [row] = await this.database.db
         .update(campaigns)
         .set({ status: 'Paused', zohoCampaignKey: null, updatedAt: new Date() })
-        .where(eq(campaigns.id, id))
+        .where(and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId)))
         .returning();
       return row;
     }
@@ -189,8 +190,8 @@ export class CampaignsService {
     return this.scheduleWithZoho(current);
   }
 
-  async schedule(id: string) {
-    const current = await this.get(id);
+  async schedule(id: string, ownerId: string) {
+    const current = await this.get(id, ownerId);
     if (current.channel !== 'Email')
       throw new BadRequestException(
         'Only email campaign scheduling is enabled. Send this campaign now or save it as a draft.',
@@ -202,20 +203,20 @@ export class CampaignsService {
     return this.scheduleWithZoho(current);
   }
 
-  async sendNow(id: string) {
-    const campaign = await this.get(id);
-    if (campaign.channel === 'SMS') return this.sendSms(id);
-    if (campaign.channel === 'WhatsApp') return this.sendWhatsApp(id);
+  async sendNow(id: string, ownerId: string) {
+    const campaign = await this.get(id, ownerId);
+    if (campaign.channel === 'SMS') return this.sendSms(id, ownerId);
+    if (campaign.channel === 'WhatsApp') return this.sendWhatsApp(id, ownerId);
     if (campaign.channel !== 'Email') throw new BadRequestException('Unsupported campaign channel');
     return this.dispatch(id, [
       'Draft',
       'Approved',
       'Failed',
       'Sent with failures',
-    ]);
+    ], ownerId);
   }
 
-  private async sendWhatsApp(id: string) {
+  private async sendWhatsApp(id: string, ownerId: string) {
     const [campaign] = await this.database.db
       .update(campaigns)
       .set({ status: 'Sending', lastError: null, updatedAt: new Date() })
@@ -227,7 +228,7 @@ export class CampaignsService {
       )
       .returning();
     if (!campaign) {
-      const current = await this.get(id);
+      const current = await this.get(id, ownerId);
       throw new ConflictException(
         `WhatsApp campaign cannot be sent while it is ${current.status}`,
       );
@@ -261,7 +262,7 @@ export class CampaignsService {
         campaign.includedAudiences,
         campaign.excludedAudiences,
         campaign.excludedContacts,
-        'WhatsApp',
+        campaign.ownerId, 'WhatsApp',
       );
       if (!recipients.length)
         throw new BadRequestException(
@@ -377,8 +378,8 @@ export class CampaignsService {
     }
   }
 
-  async refreshWhatsAppDelivery(id: string) {
-    const campaign = await this.get(id);
+  async refreshWhatsAppDelivery(id: string, ownerId: string) {
+    const campaign = await this.get(id, ownerId);
     if (campaign.channel !== 'WhatsApp')
       throw new BadRequestException('Delivery refresh is only available for WhatsApp campaigns.');
     const rows = await this.database.db
@@ -477,7 +478,7 @@ export class CampaignsService {
       (_match, field: string) => fields[field.toLowerCase()] ?? '');
   }
 
-  private async sendSms(id: string) {
+  private async sendSms(id: string, ownerId: string) {
     const [campaign] = await this.database.db
       .update(campaigns)
       .set({ status: 'Sending', lastError: null, updatedAt: new Date() })
@@ -494,7 +495,7 @@ export class CampaignsService {
       )
       .returning();
     if (!campaign) {
-      const current = await this.get(id);
+      const current = await this.get(id, ownerId);
       throw new ConflictException(
         `SMS campaign cannot be sent while it is ${current.status}`,
       );
@@ -531,7 +532,7 @@ export class CampaignsService {
         campaign.includedAudiences,
         campaign.excludedAudiences,
         campaign.excludedContacts,
-        'SMS',
+        campaign.ownerId, 'SMS',
       );
       const priorDeliveries = await this.database.db
         .select()
@@ -647,7 +648,7 @@ export class CampaignsService {
   }
 
   async content(id: string) {
-    const campaign = await this.get(id);
+    const campaign = await this.getPublic(id);
     let blocks: { type: string; content?: string; url?: string }[] = [];
     try {
       blocks = JSON.parse(campaign.blocks) as typeof blocks;
@@ -699,14 +700,15 @@ export class CampaignsService {
     id: string,
     from: CampaignStatus[],
     to: CampaignStatus,
+    ownerId: string,
   ) {
     const [row] = await this.database.db
       .update(campaigns)
       .set({ status: to, updatedAt: new Date() })
-      .where(and(eq(campaigns.id, id), inArray(campaigns.status, from)))
+      .where(and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId), inArray(campaigns.status, from)))
       .returning();
     if (!row) {
-      const existing = await this.get(id);
+      const existing = await this.get(id, ownerId);
       throw new ConflictException(
         `Campaign cannot move from ${existing.status} to ${to}`,
       );
@@ -714,12 +716,18 @@ export class CampaignsService {
     return row;
   }
 
-  private async get(id: string) {
+  private async get(id: string, ownerId: string) {
     const [row] = await this.database.db
       .select()
       .from(campaigns)
-      .where(eq(campaigns.id, id))
+      .where(and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId)))
       .limit(1);
+    if (!row) throw new NotFoundException('Campaign not found');
+    return row;
+  }
+
+  private async getPublic(id: string) {
+    const [row] = await this.database.db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
     if (!row) throw new NotFoundException('Campaign not found');
     return row;
   }
@@ -733,6 +741,7 @@ export class CampaignsService {
       campaign.includedAudiences,
       campaign.excludedAudiences,
       campaign.excludedContacts,
+      campaign.ownerId,
     );
     if (!recipients.length)
       throw new BadRequestException(
@@ -778,16 +787,16 @@ export class CampaignsService {
     return scheduled;
   }
 
-  private async dispatch(id: string, allowedStatuses: CampaignStatus[]) {
+  private async dispatch(id: string, allowedStatuses: CampaignStatus[], ownerId: string) {
     const [campaign] = await this.database.db
       .update(campaigns)
       .set({ status: 'Sending', lastError: null, updatedAt: new Date() })
       .where(
-        and(eq(campaigns.id, id), inArray(campaigns.status, allowedStatuses)),
+        and(eq(campaigns.id, id), eq(campaigns.ownerId, ownerId), inArray(campaigns.status, allowedStatuses)),
       )
       .returning();
     if (!campaign) {
-      const current = await this.get(id);
+      const current = await this.get(id, ownerId);
       throw new ConflictException(
         `Campaign cannot be sent while it is ${current.status}`,
       );
@@ -797,6 +806,7 @@ export class CampaignsService {
         campaign.includedAudiences,
         campaign.excludedAudiences,
         campaign.excludedContacts,
+        campaign.ownerId,
       );
       if (!recipients.length)
         throw new BadRequestException(
@@ -868,13 +878,14 @@ export class CampaignsService {
     includedNames: string[],
     excludedNames: string[],
     excludedEmails: string[],
+    ownerId: string,
     channel: 'Email' | 'SMS' | 'WhatsApp' = 'Email',
   ) {
     if (!includedNames.length)
       throw new BadRequestException(
         'Select at least one audience before sending',
       );
-    const allAudiences = await this.database.db.select().from(audiences);
+    const allAudiences = await this.database.db.select().from(audiences).where(eq(audiences.ownerId, ownerId));
     const byName = new Map(
       allAudiences.map((audience) => [
         audience.name.toLocaleLowerCase(),
@@ -897,12 +908,12 @@ export class CampaignsService {
     for (const audience of allAudiences.filter((item) =>
       excludedAudienceIds.includes(item.id),
     )) {
-      for (const contact of await this.contactsForAudience(audience, channel))
+      for (const contact of await this.contactsForAudience(audience, ownerId, channel))
         excluded.add(contact.email.toLocaleLowerCase());
     }
     const recipients = new Map<string, typeof contacts.$inferSelect>();
     for (const audience of selected as (typeof audiences.$inferSelect)[]) {
-      for (const contact of await this.contactsForAudience(audience, channel)) {
+      for (const contact of await this.contactsForAudience(audience, ownerId, channel)) {
         if (
           (channel === 'SMS'
             ? contact.smsConsent === 'Subscribed'
@@ -919,6 +930,7 @@ export class CampaignsService {
 
   private async contactsForAudience(
     audience: typeof audiences.$inferSelect,
+    ownerId: string,
     channel: 'Email' | 'SMS' | 'WhatsApp' = 'Email',
   ) {
     if (audience.type !== 'dynamic') {
@@ -926,7 +938,7 @@ export class CampaignsService {
         .select({ contact: contacts })
         .from(audienceMembers)
         .innerJoin(contacts, eq(contacts.id, audienceMembers.contactId))
-        .where(eq(audienceMembers.audienceId, audience.id));
+        .where(and(eq(audienceMembers.audienceId, audience.id), eq(contacts.ownerId, ownerId)));
       return rows.map((row) => row.contact);
     }
     let rules: { field: string; operator: string; value: string }[] = [];
@@ -935,7 +947,7 @@ export class CampaignsService {
     } catch {
       return [];
     }
-    const rows = await this.database.db.select().from(contacts);
+    const rows = await this.database.db.select().from(contacts).where(eq(contacts.ownerId, ownerId));
     return rows.filter(
       (contact) =>
         rules.length > 0 &&

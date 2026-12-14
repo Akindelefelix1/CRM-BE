@@ -21,9 +21,10 @@ export const contacts = pgTable(
   'contacts',
   {
     id: uuid('id').defaultRandom().primaryKey(),
+    ownerId: text('owner_id').notNull(),
     firstName: text('first_name').notNull(),
     lastName: text('last_name').notNull().default(''),
-    email: text('email').notNull().unique(),
+    email: text('email').notNull(),
     alternateEmails: text('alternate_emails').array().notNull().default([]),
     phone: text('phone'),
     organization: text('organization'),
@@ -37,25 +38,30 @@ export const contacts = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('contacts_name_idx').on(table.lastName, table.firstName)],
+  (table) => [
+    index('contacts_name_idx').on(table.lastName, table.firstName),
+    uniqueIndex('contacts_owner_email_unique').on(table.ownerId, table.email),
+  ],
 );
 
 export const contactCategories = pgTable('contact_categories', {
   id: uuid('id').defaultRandom().primaryKey(),
-  name: text('name').notNull().unique(),
+  ownerId: text('owner_id').notNull(),
+  name: text('name').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [uniqueIndex('contact_categories_owner_name_unique').on(table.ownerId, table.name)]);
 
 export const audiences = pgTable('audiences', {
   id: uuid('id').defaultRandom().primaryKey(),
-  name: text('name').notNull().unique(),
+  ownerId: text('owner_id').notNull(),
+  name: text('name').notNull(),
   description: text('description'),
   type: text('type').notNull().default('static'),
   rules: text('rules').notNull().default('[]'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [uniqueIndex('audiences_owner_name_unique').on(table.ownerId, table.name)]);
 
 export const audienceMembers = pgTable(
   'audience_members',
@@ -71,7 +77,8 @@ export const campaigns = pgTable(
   'campaigns',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    name: text('name').notNull().unique(),
+    ownerId: text('owner_id').notNull(),
+    name: text('name').notNull(),
     channel: text('channel').notNull().default('Email'),
     status: text('status').notNull().default('Draft'),
     objective: text('objective').notNull().default(''),
@@ -97,14 +104,18 @@ export const campaigns = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('campaigns_status_schedule_idx').on(table.status, table.scheduledAt)],
+  (table) => [
+    index('campaigns_status_schedule_idx').on(table.status, table.scheduledAt),
+    uniqueIndex('campaigns_owner_name_unique').on(table.ownerId, table.name),
+  ],
 );
 
 export const templates = pgTable(
   'templates',
   {
     id: uuid('id').defaultRandom().primaryKey(),
-    name: text('name').notNull().unique(),
+    ownerId: text('owner_id').notNull(),
+    name: text('name').notNull(),
     channel: text('channel').notNull().default('Email'),
     subject: text('subject').notNull().default(''),
     body: text('body').notNull().default(''),
@@ -119,11 +130,15 @@ export const templates = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('templates_channel_idx').on(table.channel)],
+  (table) => [
+    index('templates_channel_idx').on(table.channel),
+    uniqueIndex('templates_owner_name_unique').on(table.ownerId, table.name),
+  ],
 );
 
 export const storedFiles = pgTable('stored_files', {
   id: uuid('id').defaultRandom().primaryKey(),
+  ownerId: text('owner_id').notNull(),
   objectKey: text('object_key').notNull().unique(),
   originalName: text('original_name').notNull(),
   mimeType: text('mime_type').notNull(),

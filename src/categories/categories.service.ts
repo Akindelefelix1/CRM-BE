@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { audiences, contactCategories, contacts } from '../database/schema.js';
 
@@ -7,58 +7,58 @@ import { audiences, contactCategories, contacts } from '../database/schema.js';
 export class CategoriesService {
   constructor(private readonly database: DatabaseService) {}
 
-  list() {
-    return this.database.db.select().from(contactCategories).orderBy(asc(contactCategories.name));
+  list(ownerId: string) {
+    return this.database.db.select().from(contactCategories).where(eq(contactCategories.ownerId, ownerId)).orderBy(asc(contactCategories.name));
   }
 
-  async create(input: Record<string, unknown>) {
+  async create(input: Record<string, unknown>, ownerId: string) {
     const name = this.nameFrom(input.name);
-    await this.assertUnique(name);
-    const [category] = await this.database.db.insert(contactCategories).values({ name }).returning();
+    await this.assertUnique(name, ownerId);
+    const [category] = await this.database.db.insert(contactCategories).values({ name, ownerId }).returning();
     return category;
   }
 
-  async rename(previousName: string, input: Record<string, unknown>) {
+  async rename(previousName: string, input: Record<string, unknown>, ownerId: string) {
     const name = this.nameFrom(input.name);
-    const current = await this.require(previousName);
-    if (current.name.toLowerCase() !== name.toLowerCase()) await this.assertUnique(name);
+    const current = await this.require(previousName, ownerId);
+    if (current.name.toLowerCase() !== name.toLowerCase()) await this.assertUnique(name, ownerId);
     return this.database.db.transaction(async (tx) => {
       const [category] = await tx.update(contactCategories)
         .set({ name, updatedAt: new Date() })
-        .where(eq(contactCategories.id, current.id))
+        .where(and(eq(contactCategories.id, current.id), eq(contactCategories.ownerId, ownerId)))
         .returning();
       await tx.update(contacts).set({ category: name, updatedAt: new Date() })
-        .where(eq(contacts.category, current.name));
-      await this.updateAudienceRules(tx, current.name, name);
+        .where(and(eq(contacts.category, current.name), eq(contacts.ownerId, ownerId)));
+      await this.updateAudienceRules(tx, ownerId, current.name, name);
       return category;
     });
   }
 
-  async remove(name: string, input: Record<string, unknown>) {
-    const current = await this.require(name);
+  async remove(name: string, input: Record<string, unknown>, ownerId: string) {
+    const current = await this.require(name, ownerId);
     const fallbackName = typeof input.fallbackName === 'string' ? input.fallbackName.trim() : '';
     if (!fallbackName || fallbackName.toLowerCase() === current.name.toLowerCase()) {
       throw new BadRequestException('A different fallback category is required');
     }
-    const fallback = await this.require(fallbackName);
+    const fallback = await this.require(fallbackName, ownerId);
     return this.database.db.transaction(async (tx) => {
       const moved = await tx.update(contacts).set({ category: fallback.name, updatedAt: new Date() })
-        .where(eq(contacts.category, current.name)).returning({ id: contacts.id });
-      await tx.delete(contactCategories).where(eq(contactCategories.id, current.id));
-      await this.updateAudienceRules(tx, current.name, fallback.name);
+        .where(and(eq(contacts.category, current.name), eq(contacts.ownerId, ownerId))).returning({ id: contacts.id });
+      await tx.delete(contactCategories).where(and(eq(contactCategories.id, current.id), eq(contactCategories.ownerId, ownerId)));
+      await this.updateAudienceRules(tx, ownerId, current.name, fallback.name);
       return { deleted: true, name: current.name, movedContacts: moved.length, fallback: fallback.name };
     });
   }
 
-  private async require(name: string) {
+  private async require(name: string, ownerId: string) {
     const [category] = await this.database.db.select().from(contactCategories)
-      .where(eq(contactCategories.name, name)).limit(1);
+      .where(and(eq(contactCategories.name, name), eq(contactCategories.ownerId, ownerId))).limit(1);
     if (!category) throw new NotFoundException('Category not found');
     return category;
   }
 
-  private async assertUnique(name: string) {
-    const categories = await this.list();
+  private async assertUnique(name: string, ownerId: string) {
+    const categories = await this.list(ownerId);
     if (categories.some((category) => category.name.toLowerCase() === name.toLowerCase())) {
       throw new ConflictException('A category with this name already exists');
     }
@@ -70,8 +70,8 @@ export class CategoriesService {
     return value.trim();
   }
 
-  private async updateAudienceRules(tx: Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0], from: string, to: string) {
-    const rows = await tx.select({ id: audiences.id, rules: audiences.rules }).from(audiences);
+  private async updateAudienceRules(tx: Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0], ownerId: string, from: string, to: string) {
+    const rows = await tx.select({ id: audiences.id, rules: audiences.rules }).from(audiences).where(eq(audiences.ownerId, ownerId));
     for (const row of rows) {
       try {
         const rules: unknown = JSON.parse(row.rules);

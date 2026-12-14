@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { templates } from '../database/schema.js';
 
@@ -9,8 +9,8 @@ const channels = ['Email', 'SMS', 'WhatsApp'] as const;
 export class TemplatesService {
   constructor(private readonly database: DatabaseService) {}
 
-  async list() {
-    const rows = await this.database.db.select().from(templates).orderBy(asc(templates.name));
+  async list(ownerId: string) {
+    const rows = await this.database.db.select().from(templates).where(eq(templates.ownerId, ownerId)).orderBy(asc(templates.name));
     return rows.map((row) => ({
       ...row,
       emailBlocks: this.parseJson(row.emailBlocks, []),
@@ -18,45 +18,45 @@ export class TemplatesService {
     }));
   }
 
-  async create(input: Record<string, unknown>) {
+  async create(input: Record<string, unknown>, ownerId: string) {
     const values = this.values(input);
-    await this.assertUnique(values.name);
-    const [row] = await this.database.db.insert(templates).values(values).returning();
+    await this.assertUnique(values.name, ownerId);
+    const [row] = await this.database.db.insert(templates).values({ ...values, ownerId }).returning();
     return this.serialize(row);
   }
 
-  async update(id: string, input: Record<string, unknown>) {
-    const current = await this.require(id);
+  async update(id: string, input: Record<string, unknown>, ownerId: string) {
+    const current = await this.require(id, ownerId);
     const values = this.values(input);
-    if (values.name.toLowerCase() !== current.name.toLowerCase()) await this.assertUnique(values.name);
+    if (values.name.toLowerCase() !== current.name.toLowerCase()) await this.assertUnique(values.name, ownerId);
     const [row] = await this.database.db.update(templates)
       .set({ ...values, updatedAt: new Date() })
-      .where(eq(templates.id, id)).returning();
+      .where(and(eq(templates.id, id), eq(templates.ownerId, ownerId))).returning();
     return this.serialize(row);
   }
 
-  async use(id: string) {
+  async use(id: string, ownerId: string) {
     const [row] = await this.database.db.update(templates)
       .set({ useCount: sql`${templates.useCount} + 1`, updatedAt: new Date() })
-      .where(eq(templates.id, id)).returning({ id: templates.id, useCount: templates.useCount });
+      .where(and(eq(templates.id, id), eq(templates.ownerId, ownerId))).returning({ id: templates.id, useCount: templates.useCount });
     if (!row) throw new NotFoundException('Template not found');
     return { id: row.id, useCount: row.useCount };
   }
 
-  async remove(id: string) {
-    await this.require(id);
-    await this.database.db.delete(templates).where(eq(templates.id, id));
+  async remove(id: string, ownerId: string) {
+    await this.require(id, ownerId);
+    await this.database.db.delete(templates).where(and(eq(templates.id, id), eq(templates.ownerId, ownerId)));
     return { deleted: true, id };
   }
 
-  private async require(id: string) {
-    const [row] = await this.database.db.select().from(templates).where(eq(templates.id, id)).limit(1);
+  private async require(id: string, ownerId: string) {
+    const [row] = await this.database.db.select().from(templates).where(and(eq(templates.id, id), eq(templates.ownerId, ownerId))).limit(1);
     if (!row) throw new NotFoundException('Template not found');
     return row;
   }
 
-  private async assertUnique(name: string) {
-    const rows = await this.database.db.select({ name: templates.name }).from(templates);
+  private async assertUnique(name: string, ownerId: string) {
+    const rows = await this.database.db.select({ name: templates.name }).from(templates).where(eq(templates.ownerId, ownerId));
     if (rows.some((row) => row.name.toLowerCase() === name.toLowerCase())) {
       throw new ConflictException('A template with this name already exists');
     }

@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { and, desc, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { DatabaseService } from '../database/database.service.js';
 import { campaigns, campaignDeliveries, contacts } from '../database/schema.js';
 
@@ -10,7 +10,7 @@ const CHANNELS = ['Email', 'SMS', 'WhatsApp'] as const;
 export class AnalyticsService {
   constructor(private readonly database: DatabaseService) {}
 
-  async getReport(rawPeriod?: string) {
+  async getReport(ownerId: string, rawPeriod?: string) {
     const days = rawPeriod === undefined ? 30 : Number(rawPeriod);
     if (![7, 30, 90].includes(days)) throw new BadRequestException('period must be 7, 30, or 90 days');
 
@@ -22,15 +22,15 @@ export class AnalyticsService {
 
     const db = this.database.db;
     const [contactTotals, newContacts, previousContacts, campaignRows, recentRows, statusRows, emailOptIns, smsOptIns, whatsappOptIns] = await Promise.all([
-      db.select({ total: sql<number>`count(*)::int` }).from(contacts),
-      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(gte(contacts.createdAt, startAt), lt(contacts.createdAt, now))),
-      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(gte(contacts.createdAt, previousStartAt), lt(contacts.createdAt, startAt))),
-      db.select().from(campaigns).where(and(inArray(campaigns.status, SENT_STATUSES), gte(campaigns.sentAt, previousStartAt), lt(campaigns.sentAt, now))),
-      db.select().from(campaigns).orderBy(desc(campaigns.createdAt)).limit(10),
-      db.select({ status: campaigns.status, total: sql<number>`count(*)::int` }).from(campaigns).groupBy(campaigns.status),
-      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(sql`${contacts.emailConsent} = 'Subscribed'`),
-      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(sql`${contacts.smsConsent} = 'Subscribed'`),
-      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(sql`${contacts.whatsappConsent} = 'Subscribed'`),
+      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(eq(contacts.ownerId, ownerId)),
+      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(eq(contacts.ownerId, ownerId), gte(contacts.createdAt, startAt), lt(contacts.createdAt, now))),
+      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(eq(contacts.ownerId, ownerId), gte(contacts.createdAt, previousStartAt), lt(contacts.createdAt, startAt))),
+      db.select().from(campaigns).where(and(eq(campaigns.ownerId, ownerId), inArray(campaigns.status, SENT_STATUSES), gte(campaigns.sentAt, previousStartAt), lt(campaigns.sentAt, now))),
+      db.select().from(campaigns).where(eq(campaigns.ownerId, ownerId)).orderBy(desc(campaigns.createdAt)).limit(10),
+      db.select({ status: campaigns.status, total: sql<number>`count(*)::int` }).from(campaigns).where(eq(campaigns.ownerId, ownerId)).groupBy(campaigns.status),
+      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(eq(contacts.ownerId, ownerId), sql`${contacts.emailConsent} = 'Subscribed'`)),
+      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(eq(contacts.ownerId, ownerId), sql`${contacts.smsConsent} = 'Subscribed'`)),
+      db.select({ total: sql<number>`count(*)::int` }).from(contacts).where(and(eq(contacts.ownerId, ownerId), sql`${contacts.whatsappConsent} = 'Subscribed'`)),
     ]);
 
     const sent = campaignRows.filter((row) => SENT_STATUSES.includes(row.status) && row.sentAt && row.sentAt >= startAt && row.sentAt < now);
@@ -60,7 +60,7 @@ export class AnalyticsService {
     const trendMap = new Map(trends.map((row) => [row.date, row]));
     const contactDay = sql<string>`to_char(${contacts.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
     const contactDates = await db.select({ date: contactDay, total: sql<number>`count(*)::int` })
-      .from(contacts).where(and(gte(contacts.createdAt, startAt), lt(contacts.createdAt, now))).groupBy(contactDay);
+      .from(contacts).where(and(eq(contacts.ownerId, ownerId), gte(contacts.createdAt, startAt), lt(contacts.createdAt, now))).groupBy(contactDay);
     for (const row of contactDates) { const point = trendMap.get(row.date); if (point) point.contactsAdded = row.total; }
     for (const row of sent) {
       const date = row.sentAt!.toISOString().slice(0, 10);

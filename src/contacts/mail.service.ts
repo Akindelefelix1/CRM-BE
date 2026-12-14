@@ -21,6 +21,7 @@ export class MailService {
     const now = new Date();
     const recipient = {
       id: 'campaign-test',
+      ownerId: 'campaign-test',
       firstName: 'Test',
       lastName: 'Recipient',
       email: toValue.trim(),

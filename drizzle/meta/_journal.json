@@ -85,6 +85,20 @@
       "when": 1797248748189,
       "tag": "0011_subscribed_channel_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797249526001,
+      "tag": "0012_account_ownership",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797249526002,
+      "tag": "0013_remove_legacy_owner_defaults",
+      "breakpoints": true
     }
   ]
 }
