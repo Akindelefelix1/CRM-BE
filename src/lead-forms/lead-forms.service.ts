@@ -22,6 +22,13 @@ type FormField = {
   type: string;
   required: boolean;
   options?: string[];
+  rows?: string[];
+  scaleMin?: 0 | 1;
+  scaleMax?: number;
+  scaleMinLabel?: string;
+  scaleMaxLabel?: string;
+  ratingStyle?: 'star' | 'heart' | 'thumb';
+  timeMode?: 'time' | 'duration';
   contactField?: string;
 };
 const parseFields = (value: unknown): FormField[] => {
@@ -36,6 +43,11 @@ const parseFields = (value: unknown): FormField[] => {
     'select',
     'radio',
     'checkbox',
+    'linear-scale',
+    'rating',
+    'multiple-grid',
+    'checkbox-grid',
+    'time',
   ];
   const fields = value.map((raw, index) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
@@ -66,6 +78,24 @@ const parseFields = (value: unknown): FormField[] => {
           ),
         ]
       : [];
+    if (field.rows !== undefined && !Array.isArray(field.rows))
+      throw new BadRequestException(`${field.label} rows must be a list.`);
+    if (
+      Array.isArray(field.rows) &&
+      field.rows.some((row) => typeof row !== 'string')
+    )
+      throw new BadRequestException(`${field.label} rows must be text.`);
+    const rows = Array.isArray(field.rows)
+      ? [
+          ...new Set(
+            field.rows.map((row: string) => row.trim()).filter(Boolean),
+          ),
+        ]
+      : [];
+    if (rows.length > 100 || rows.some((row) => row.length > 500))
+      throw new BadRequestException(
+        `${field.label} has too many or too-long rows.`,
+      );
     if (options.length > 100)
       throw new BadRequestException(
         `${field.label} may have up to 100 choices.`,
@@ -74,9 +104,66 @@ const parseFields = (value: unknown): FormField[] => {
       throw new BadRequestException(
         `${field.label} choices may not exceed 500 characters.`,
       );
-    if (['select', 'radio', 'checkbox'].includes(type) && !options.length)
+    if (
+      [
+        'select',
+        'radio',
+        'checkbox',
+        'multiple-grid',
+        'checkbox-grid',
+      ].includes(type) &&
+      !options.length
+    )
       throw new BadRequestException(
         `${field.label} needs at least one choice.`,
+      );
+    if (['multiple-grid', 'checkbox-grid'].includes(type) && !rows.length)
+      throw new BadRequestException(`${field.label} needs at least one row.`);
+    if (
+      field.scaleMin !== undefined &&
+      field.scaleMin !== 0 &&
+      field.scaleMin !== 1
+    )
+      throw new BadRequestException(
+        `${field.label} scale start must be 0 or 1.`,
+      );
+    if (
+      field.scaleMax !== undefined &&
+      (typeof field.scaleMax !== 'number' || !Number.isInteger(field.scaleMax))
+    )
+      throw new BadRequestException(
+        `${field.label} scale end must be a whole number.`,
+      );
+    if (
+      field.timeMode !== undefined &&
+      (typeof field.timeMode !== 'string' ||
+        !['time', 'duration'].includes(field.timeMode))
+    )
+      throw new BadRequestException(
+        `${field.label} has an invalid time format.`,
+      );
+    const scaleMin: 0 | 1 = field.scaleMin === 0 ? 0 : 1;
+    const scaleMax = Number.isInteger(field.scaleMax)
+      ? Number(field.scaleMax)
+      : 5;
+    if (
+      type === 'linear-scale' &&
+      (scaleMax < 2 || scaleMax > 10 || scaleMax <= scaleMin)
+    )
+      throw new BadRequestException(
+        `${field.label} scale must end between 2 and 10, above its start.`,
+      );
+    if (type === 'rating' && (scaleMax < 3 || scaleMax > 10))
+      throw new BadRequestException(
+        `${field.label} rating must have between 3 and 10 levels.`,
+      );
+    if (
+      field.ratingStyle !== undefined &&
+      (typeof field.ratingStyle !== 'string' ||
+        !['star', 'heart', 'thumb'].includes(field.ratingStyle))
+    )
+      throw new BadRequestException(
+        `${field.label} has an invalid rating style.`,
       );
     const contactField = [
       'firstName',
@@ -102,6 +189,24 @@ const parseFields = (value: unknown): FormField[] => {
       type,
       required: field.required === true,
       options,
+      rows,
+      scaleMin,
+      scaleMax,
+      scaleMinLabel:
+        typeof field.scaleMinLabel === 'string'
+          ? field.scaleMinLabel.trim().slice(0, 80)
+          : '',
+      scaleMaxLabel:
+        typeof field.scaleMaxLabel === 'string'
+          ? field.scaleMaxLabel.trim().slice(0, 80)
+          : '',
+      ratingStyle: ['star', 'heart', 'thumb'].includes(
+        String(field.ratingStyle),
+      )
+        ? (field.ratingStyle as FormField['ratingStyle'])
+        : 'star',
+      timeMode: (field.timeMode === 'duration' ? 'duration' : 'time') as
+        'time' | 'duration',
       contactField,
     };
   });
@@ -321,17 +426,67 @@ export class LeadFormsService {
         ? answer.length > 0
         : typeof answer === 'string'
           ? Boolean(answer.trim())
-          : answer !== undefined && answer !== null;
+          : answer && typeof answer === 'object'
+            ? Object.values(answer as Record<string, unknown>).some((value) =>
+                Array.isArray(value)
+                  ? value.length > 0
+                  : typeof value === 'string' && Boolean(value.trim()),
+              )
+            : answer !== undefined && answer !== null;
       if (!hasAnswer && field.required)
         throw new BadRequestException(`${field.label} is required.`);
       if (!hasAnswer) continue;
+      const isGrid = ['multiple-grid', 'checkbox-grid'].includes(field.type);
       if (
-        field.type === 'checkbox'
-          ? !Array.isArray(answer) ||
-            answer.some((item) => typeof item !== 'string')
-          : typeof answer !== 'string'
+        isGrid
+          ? !answer || typeof answer !== 'object' || Array.isArray(answer)
+          : field.type === 'checkbox'
+            ? !Array.isArray(answer) ||
+              answer.some((item) => typeof item !== 'string')
+            : typeof answer !== 'string'
       )
         throw new BadRequestException(`${field.label} has an invalid answer.`);
+      if (isGrid) {
+        const grid = answer as Record<string, unknown>;
+        if (Object.keys(grid).some((row) => !field.rows?.includes(row)))
+          throw new BadRequestException(
+            `${field.label} contains an invalid row.`,
+          );
+        for (const row of field.rows ?? []) {
+          const selected = grid[row];
+          if (
+            selected === undefined ||
+            (field.type === 'checkbox-grid' &&
+              Array.isArray(selected) &&
+              selected.length === 0)
+          ) {
+            if (field.required)
+              throw new BadRequestException(
+                `${field.label}: ${row} is required.`,
+              );
+            continue;
+          }
+          if (field.type === 'multiple-grid') {
+            if (
+              typeof selected !== 'string' ||
+              !field.options?.includes(selected)
+            )
+              throw new BadRequestException(
+                `${field.label} has an invalid choice for ${row}.`,
+              );
+          } else if (
+            !Array.isArray(selected) ||
+            selected.some(
+              (item) =>
+                typeof item !== 'string' || !field.options?.includes(item),
+            )
+          ) {
+            throw new BadRequestException(
+              `${field.label} has invalid choices for ${row}.`,
+            );
+          }
+        }
+      }
       if (typeof answer === 'string' && answer.length > 5000)
         throw new BadRequestException(`${field.label} is too long.`);
       if (['select', 'radio', 'checkbox'].includes(field.type)) {
@@ -348,6 +503,30 @@ export class LeadFormsService {
         if (field.type !== 'checkbox' && selected.length > 1)
           throw new BadRequestException(`${field.label} allows one choice.`);
       }
+      if (['linear-scale', 'rating'].includes(field.type)) {
+        const number = Number(answer);
+        const minimum =
+          field.type === 'linear-scale' ? (field.scaleMin ?? 1) : 1;
+        const maximum = field.scaleMax ?? 5;
+        if (
+          !/^\d+$/.test(answer as string) ||
+          !Number.isInteger(number) ||
+          number < minimum ||
+          number > maximum
+        )
+          throw new BadRequestException(
+            `${field.label} is outside the allowed scale.`,
+          );
+      }
+      if (
+        field.type === 'time' &&
+        !(
+          field.timeMode === 'duration'
+            ? /^\d{1,3}:[0-5]\d:[0-5]\d$/
+            : /^([01]\d|2[0-3]):[0-5]\d$/
+        ).test(answer as string)
+      )
+        throw new BadRequestException(`${field.label} must be a valid time.`);
       if (
         field.type === 'email' &&
         typeof answer === 'string' &&
@@ -459,7 +638,7 @@ export class LeadFormsService {
           'Could not save this respondent as a contact.',
         );
 
-      const audienceName = `Responses - ${form.slug}`;
+      const audienceName = form.title;
       let [audience] = await tx
         .select({ id: audiences.id })
         .from(audiences)
