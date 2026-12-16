@@ -145,6 +145,7 @@ export class NeonAuthGuard implements CanActivate {
     const root = parts[0] === 'api' ? parts[1] : parts[0];
     const write = !['GET', 'HEAD'].includes(method.toUpperCase());
     if (root === 'contacts') return write ? 'contacts:write' : 'contacts:read';
+    if (root === 'lead-forms') return write ? 'contacts:write' : 'contacts:read';
     if (root === 'audiences') return write ? 'audiences:write' : 'audiences:read';
     if (root === 'campaigns') {
       if (parts.includes('test-connection') || parts.includes('provider-status')) return write ? 'integrations:manage' : 'integrations:read';

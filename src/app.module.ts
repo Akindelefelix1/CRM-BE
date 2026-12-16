@@ -14,6 +14,7 @@ import { AnalyticsModule } from './analytics/analytics.module.js';
 import { AuditModule } from './audit/audit.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { TeamModule } from './team/team.module.js';
+import { LeadFormsModule } from './lead-forms/lead-forms.module.js';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { TeamModule } from './team/team.module.js';
     AuditModule,
     SettingsModule,
     TeamModule,
+    LeadFormsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: NeonAuthGuard }],

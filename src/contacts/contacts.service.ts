@@ -30,7 +30,7 @@ export class ContactsService {
     const values = this.normalize(input) as typeof contacts.$inferInsert;
     const [contact] = await this.database.db.transaction(async (tx) => {
       await this.ensureCategory(tx, ownerId, values.category ?? 'Uncategorized');
-      return tx.insert(contacts).values({ ...values, ownerId }).returning();
+      return tx.insert(contacts).values({ ...values, ownerId, acquisitionSource: 'manual', acquisitionDetail: null }).returning();
     });
     return contact;
   }
@@ -53,7 +53,7 @@ export class ContactsService {
       for (const category of new Set(values.map((contact) => contact.category ?? 'Uncategorized'))) {
         await this.ensureCategory(tx, ownerId, category);
       }
-      return tx.insert(contacts).values(values.map((value) => ({ ...value, ownerId })))
+      return tx.insert(contacts).values(values.map((value) => ({ ...value, ownerId, acquisitionSource: 'import', acquisitionDetail: null })))
         .onConflictDoNothing({ target: [contacts.ownerId, contacts.email] }).returning();
     });
     return { contacts: created, created: created.length, skipped: input.length - created.length };

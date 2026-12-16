@@ -32,6 +32,8 @@ export const contacts = pgTable(
     location: text('location'),
     interests: text('interests').array().notNull().default([]),
     tags: text('tags').array().notNull().default([]),
+    acquisitionSource: text('acquisition_source').notNull().default('unknown'),
+    acquisitionDetail: text('acquisition_detail'),
     emailConsent: consentStatus('email_consent').notNull().default('Subscribed'),
     smsConsent: consentStatus('sms_consent').notNull().default('Subscribed'),
     whatsappConsent: consentStatus('whatsapp_consent').notNull().default('Subscribed'),
@@ -261,3 +263,25 @@ export const privacyRequests = pgTable(
   },
   (table) => [index('privacy_requests_owner_created_idx').on(table.ownerId, table.createdAt)],
 );
+
+export const leadForms = pgTable('lead_forms', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  ownerId: text('owner_id').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  slug: text('slug').notNull().unique(),
+  fields: text('fields').notNull().default('[]'),
+  status: text('status').notNull().default('active'),
+  submitMessage: text('submit_message').notNull().default('Thanks for your response.'),
+  responseCount: integer('response_count').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index('lead_forms_owner_created_idx').on(table.ownerId, table.createdAt)]);
+
+export const leadFormResponses = pgTable('lead_form_responses', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  formId: uuid('form_id').notNull().references(() => leadForms.id, { onDelete: 'cascade' }),
+  answers: text('answers').notNull().default('{}'),
+  contactId: uuid('contact_id').references(() => contacts.id, { onDelete: 'set null' }),
+  submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index('lead_form_responses_form_submitted_idx').on(table.formId, table.submittedAt)]);
