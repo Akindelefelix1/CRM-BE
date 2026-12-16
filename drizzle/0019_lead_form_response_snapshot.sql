@@ -1,0 +1,1 @@
+ALTER TABLE "lead_form_responses" ADD COLUMN "field_snapshot" text DEFAULT '[]' NOT NULL;

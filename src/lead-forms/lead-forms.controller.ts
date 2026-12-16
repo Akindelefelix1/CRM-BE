@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { Public } from '../auth/public.decorator.js';
@@ -31,9 +32,23 @@ export class LeadFormsController {
     this.requireAdmin(req);
     return this.forms.list(ownerIdFromRequest(req));
   }
-  @Get(':id') get(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
+  @Get(':id') get(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Query('limit') limit?: string,
+    @Query('offset') offset?: string,
+    @Query('before') before?: string,
+    @Query('beforeId') beforeId?: string,
+  ) {
     this.requireAdmin(req);
-    return this.forms.get(id, ownerIdFromRequest(req));
+    return this.forms.get(
+      id,
+      ownerIdFromRequest(req),
+      limit,
+      offset,
+      before,
+      beforeId,
+    );
   }
   @Post() create(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
     this.requireAdmin(req);

@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { randomBytes } from 'node:crypto';
+import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   audienceMembers,
   audiences,
@@ -63,8 +64,16 @@ const parseFields = (value: unknown): FormField[] => {
           ...new Set(
             field.options.map((option) => option.trim()).filter(Boolean),
           ),
-        ].slice(0, 100)
+        ]
       : [];
+    if (options.length > 100)
+      throw new BadRequestException(
+        `${field.label} may have up to 100 choices.`,
+      );
+    if (options.some((option) => option.length > 500))
+      throw new BadRequestException(
+        `${field.label} choices may not exceed 500 characters.`,
+      );
     if (['select', 'radio', 'checkbox'].includes(type) && !options.length)
       throw new BadRequestException(
         `${field.label} needs at least one choice.`,
@@ -125,20 +134,69 @@ export class LeadFormsService {
       .from(leadForms)
       .where(eq(leadForms.ownerId, ownerId))
       .orderBy(desc(leadForms.updatedAt));
-    return rows.map((row) => this.publicShape(row));
+    return Promise.all(
+      rows.map(async (row) =>
+        this.publicShape(await this.ensureEmailQuestion(row)),
+      ),
+    );
   }
-  async get(id: string, ownerId: string) {
-    const row = await this.findOwned(id, ownerId);
-    const responses = await this.database.db
+  async get(
+    id: string,
+    ownerId: string,
+    limitValue?: string,
+    offsetValue?: string,
+    beforeValue?: string,
+    beforeIdValue?: string,
+  ) {
+    const row = await this.ensureEmailQuestion(
+      await this.findOwned(id, ownerId),
+    );
+    const limit = this.readPageValue(limitValue, 50, 100, 'limit');
+    const offset =
+      beforeValue || beforeIdValue
+        ? 0
+        : this.readPageValue(offsetValue, 0, 1_000_000, 'offset');
+    const conditions = [eq(leadFormResponses.formId, id)];
+    if (beforeValue || beforeIdValue) {
+      const before = new Date(beforeValue ?? '');
+      if (
+        !beforeValue ||
+        !beforeIdValue ||
+        Number.isNaN(before.valueOf()) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          beforeIdValue,
+        )
+      )
+        throw new BadRequestException('A valid response cursor is required.');
+      conditions.push(
+        or(
+          lt(leadFormResponses.submittedAt, before),
+          and(
+            eq(leadFormResponses.submittedAt, before),
+            lt(leadFormResponses.id, beforeIdValue),
+          ),
+        )!,
+      );
+    }
+    const responseRows = await this.database.db
       .select()
       .from(leadFormResponses)
-      .where(eq(leadFormResponses.formId, id))
-      .orderBy(desc(leadFormResponses.submittedAt));
+      .where(and(...conditions))
+      .orderBy(desc(leadFormResponses.submittedAt), desc(leadFormResponses.id))
+      .limit(limit + 1)
+      .offset(offset);
+    const responseHasMore = responseRows.length > limit;
+    const responses = responseRows.slice(0, limit);
     return {
       ...this.publicShape(row),
+      responseTotal: row.responseCount,
+      responseLimit: limit,
+      responseOffset: offset,
+      responseHasMore,
       responses: responses.map((response) => ({
         ...response,
         answers: this.json(response.answers, {}),
+        fieldSnapshot: this.json<FormField[]>(response.fieldSnapshot, []),
       })),
     };
   }
@@ -198,9 +256,9 @@ export class LeadFormsService {
   async remove(id: string, input: unknown, ownerId: string) {
     const row = await this.findOwned(id, ownerId);
     const body = this.object(input);
-    if (body.confirmation !== row.title)
+    if (body.confirmation !== row.title || body.confirmationPhrase !== 'DELETE')
       throw new BadRequestException(
-        'Type the exact form title to confirm deletion.',
+        'Confirm the exact form title and type DELETE to confirm removal.',
       );
     await this.database.db
       .delete(leadForms)
@@ -215,26 +273,44 @@ export class LeadFormsService {
       .limit(1);
     if (!row || row.status !== 'active')
       throw new NotFoundException('This form is unavailable.');
-    const { id, title, description, fields, submitMessage } = row;
+    const compatibleRow = await this.ensureEmailQuestion(row);
+    const { id, title, description, fields, submitMessage } = compatibleRow;
     return {
       id,
       title,
       description,
       fields: this.json<FormField[]>(fields, []),
       submitMessage,
+      version: this.fieldsVersion(compatibleRow.fields),
     };
   }
   async submit(slug: string, input: unknown) {
-    const [form] = await this.database.db
+    let [form] = await this.database.db
       .select()
       .from(leadForms)
       .where(eq(leadForms.slug, slug))
       .limit(1);
     if (!form || form.status !== 'active')
       throw new NotFoundException('This form is unavailable.');
+    form = await this.ensureEmailQuestion(form);
     const body = this.object(input);
+    if (
+      body.version !== undefined &&
+      (typeof body.version !== 'string' ||
+        body.version !== this.fieldsVersion(form.fields))
+    )
+      throw new ConflictException(
+        'This form was updated while you were filling it. Review the latest questions and try again.',
+      );
     const answers = this.object(body.answers);
     const fields = this.json<FormField[]>(form.fields, []);
+    if (JSON.stringify(answers).length > 600_000)
+      throw new BadRequestException('Your response is too large.');
+    const knownFieldIds = new Set(fields.map((field) => field.id));
+    if (Object.keys(answers).some((id) => !knownFieldIds.has(id)))
+      throw new BadRequestException(
+        'Your response contains an unknown question.',
+      );
     const clean: Record<string, unknown> = Object.create(null) as Record<
       string,
       unknown
@@ -309,10 +385,32 @@ export class LeadFormsService {
         .map((field) => [field.contactField!, clean[field.id] as string]),
     );
     const email = mapped.get('email')?.trim().toLowerCase();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    if (
+      !email ||
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    )
       throw new BadRequestException(
         'A valid email address is required to save this response as a contact.',
       );
+    const contactFieldLimits: Record<string, number> = {
+      firstName: 120,
+      lastName: 120,
+      email: 254,
+      phone: 50,
+      organization: 200,
+    };
+    for (const field of fields) {
+      const answer = clean[field.id];
+      if (
+        field.contactField &&
+        typeof answer === 'string' &&
+        answer.length > contactFieldLimits[field.contactField]
+      )
+        throw new BadRequestException(
+          `${field.label} is too long to save as a contact field.`,
+        );
+    }
     await this.database.db.transaction(async (tx) => {
       await tx
         .insert(contactCategories)
@@ -405,9 +503,15 @@ export class LeadFormsService {
         .insert(audienceMembers)
         .values({ audienceId: audience.id, contactId })
         .onConflictDoNothing();
-      await tx
-        .insert(leadFormResponses)
-        .values({ formId: form.id, answers: JSON.stringify(clean), contactId });
+      await tx.insert(leadFormResponses).values({
+        formId: form.id,
+        answers: JSON.stringify(clean),
+        fieldSnapshot: JSON.stringify(
+          fields.map(({ id, label }) => ({ id, label })),
+        ),
+        contactId,
+        submittedAt: new Date(),
+      });
       await tx
         .update(leadForms)
         .set({
@@ -427,8 +531,57 @@ export class LeadFormsService {
     if (!row) throw new NotFoundException('Form not found');
     return row;
   }
+  private async ensureEmailQuestion(
+    row: typeof leadForms.$inferSelect,
+  ): Promise<typeof leadForms.$inferSelect> {
+    const fields = this.json<FormField[]>(row.fields, []);
+    let emailMapped = false;
+    const compatibleFields = fields.map((field) => {
+      if (field.contactField !== 'email') return field;
+      if (emailMapped) return { ...field, contactField: undefined };
+      emailMapped = true;
+      return {
+        ...field,
+        label: field.label || 'Email address',
+        type: 'email',
+        required: true,
+        options: [],
+      };
+    });
+    if (!emailMapped) {
+      const ids = new Set(fields.map((field) => field.id));
+      let id = `email-${row.id}`;
+      while (ids.has(id)) id = `email-${randomBytes(8).toString('hex')}`;
+      compatibleFields.push({
+        id,
+        label: 'Email address',
+        type: 'email',
+        required: true,
+        options: [],
+        contactField: 'email',
+      });
+    }
+    const serialized = JSON.stringify(compatibleFields);
+    if (serialized === row.fields) return row;
+    const [updated] = await this.database.db
+      .update(leadForms)
+      .set({ fields: serialized, updatedAt: new Date() })
+      .where(and(eq(leadForms.id, row.id), eq(leadForms.fields, row.fields)))
+      .returning();
+    if (updated) return updated;
+    const [latest] = await this.database.db
+      .select()
+      .from(leadForms)
+      .where(eq(leadForms.id, row.id))
+      .limit(1);
+    if (!latest) throw new NotFoundException('This form is unavailable.');
+    return this.ensureEmailQuestion(latest);
+  }
   private publicShape(row: typeof leadForms.$inferSelect) {
     return { ...row, fields: this.json<FormField[]>(row.fields, []) };
+  }
+  private fieldsVersion(fields: string) {
+    return createHash('sha256').update(fields).digest('hex');
   }
   private json<T>(value: string, fallback: T): T {
     try {
@@ -462,7 +615,7 @@ export class LeadFormsService {
         .replace(/^-|-$/g, '')
         .slice(0, 45) || 'form';
     for (let i = 0; i < 5; i++) {
-      const slug = `${base}-${randomBytes(4).toString('hex')}`;
+      const slug = `${base}-${randomBytes(16).toString('hex')}`;
       const [match] = await this.database.db
         .select({ id: leadForms.id })
         .from(leadForms)
@@ -473,5 +626,20 @@ export class LeadFormsService {
     throw new BadRequestException(
       'Could not generate a public link. Try again.',
     );
+  }
+
+  private readPageValue(
+    value: string | undefined,
+    fallback: number,
+    maximum: number,
+    name: string,
+  ) {
+    if (value === undefined) return fallback;
+    if (!/^\d+$/.test(value))
+      throw new BadRequestException(`${name} must be a non-negative integer.`);
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed > maximum)
+      throw new BadRequestException(`${name} exceeds the supported limit.`);
+    return parsed;
   }
 }

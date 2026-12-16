@@ -282,6 +282,7 @@ export const leadFormResponses = pgTable('lead_form_responses', {
   id: uuid('id').defaultRandom().primaryKey(),
   formId: uuid('form_id').notNull().references(() => leadForms.id, { onDelete: 'cascade' }),
   answers: text('answers').notNull().default('{}'),
+  fieldSnapshot: text('field_snapshot').notNull().default('[]'),
   contactId: uuid('contact_id').references(() => contacts.id, { onDelete: 'set null' }),
   submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index('lead_form_responses_form_submitted_idx').on(table.formId, table.submittedAt)]);
