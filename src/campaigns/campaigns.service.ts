@@ -18,6 +18,8 @@ import { ZohoCampaignsService } from './zoho-campaigns.service.js';
 import { TermiiService } from './termii.service.js';
 import { ZohoWhatsAppService } from './zoho-whatsapp.service.js';
 
+const ALL_CONTACTS_TARGET = '__all_contacts__';
+
 type CampaignStatus =
   | 'Draft'
   | 'Pending approval'
@@ -937,11 +939,19 @@ export class CampaignsService {
         excluded.add(contact.email.toLocaleLowerCase());
     }
     const recipients = new Map<string, typeof contacts.$inferSelect>();
-    if (includedContactIds.length) {
+    if (includedContactIds.includes(ALL_CONTACTS_TARGET)) {
+      const allContacts = await this.database.db.select().from(contacts).where(eq(contacts.ownerId, ownerId));
+      for (const contact of allContacts) {
+        const consent = channel === 'SMS' ? contact.smsConsent : channel === 'WhatsApp' ? contact.whatsappConsent : contact.emailConsent;
+        if (consent === 'Subscribed' && !excluded.has(contact.email.toLocaleLowerCase())) recipients.set(contact.id, contact);
+      }
+    }
+    const explicitContactIds = includedContactIds.filter((id) => id !== ALL_CONTACTS_TARGET);
+    if (explicitContactIds.length) {
       const directContacts = await this.database.db.select().from(contacts).where(
-        and(eq(contacts.ownerId, ownerId), inArray(contacts.id, includedContactIds)),
+        and(eq(contacts.ownerId, ownerId), inArray(contacts.id, explicitContactIds)),
       );
-      if (directContacts.length !== new Set(includedContactIds).size)
+      if (directContacts.length !== new Set(explicitContactIds).size)
         throw new BadRequestException('One or more selected contacts no longer exist in this workspace.');
       for (const contact of directContacts) {
         if ((channel === 'Email' ? contact.emailConsent : channel === 'SMS' ? contact.smsConsent : contact.whatsappConsent) === 'Subscribed' &&
